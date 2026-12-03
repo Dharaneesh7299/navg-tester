@@ -1,0 +1,99 @@
+# Guided route prototype (guide points + OSRM /match)
+
+When a ride starts, the driver app asks the backend for the drop route. The rider was quoted Google's route,
+but OSRM's own route can take different roads. The backend (`Domain/Action/UI/Route.hs`, `divergenceGuidePoints`)
+adds **guide points** where the two differ, so OSRM follows Google's roads.
+
+This folder runs several ways of picking those guide points (**versions**) on the same quote, and shows the
+differences on a map. All logic is in Python. It calls an OSRM server; nothing is mocked.
+
+> **Limits: read first**
+> - The OSRM here is **not Disha** (prod). It has no roadblocks, its profile may differ, and its map date differs.
+>   The same quote can give a different result on prod. A pass here is a hint, not proof.
+> - **v1 matches the backend's logic**; v2-* are proposals. Only v1 has been checked against the backend
+>   (parity mode, on the local stack).
+> - Quotes made by the **local stack come from OSRM, not Google**, so they rarely differ from the plain route.
+>   Use real Google quotes (see below) to test divergence.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `match_guided.py` | The versions (v1 = backend, v2-1000/500/250/all) and the measurements. CLI and library. |
+| `test-ui.py`, `test-ui.html` | Local page: paste a quote, run the versions, compare them on a map. |
+| `check-quote.py` | For each quote point, the nearest road OSRM knows (finds quotes outside the OSRM map). |
+| `osrm/` | Build and run a south India OSRM on port 5002 (`osrm/data`, gitignored). |
+| `local-stack/` | Tools that need the local Namma Yatri stack: book test rides with newman, backend parity. |
+| `examples/` | Sample data: test trip list, a local-stack quote. |
+| `local/` | **Gitignored.** Tokens, prod quotes, logs, ride outputs. |
+
+## Setup
+
+1. **OSRM with south India** (once; ~20 min, ~6 GB):
+   ```bash
+   osrm/build-south-india.sh
+   osrm/run-south-india.sh          # keep running; serves http://localhost:5002
+   ```
+   Needs `osmium` and `osrm-backend` 5.27 on `PATH` (or `OSMIUM` / `OSRM_BIN`; falls back to the nix store paths).
+   `OSRM_DATA` changes where the map is stored.
+2. **Python 3** only; no packages. `curl` must be on `PATH`.
+
+## Use
+
+**Page**
+```bash
+./test-ui.py                         # then open http://localhost:8765
+```
+Paste a quote, tick the versions, Run. The left panel has the result per version; the right panel picks what is
+drawn (Google quote, plain route, each version's output, refused attempt and guide points).
+
+**Terminal**
+```bash
+./match_guided.py quote.json                                   # all versions, table of results
+./match_guided.py quote.json --versions v1,v2-1000 --json out.json
+./check-quote.py quote.json                                    # is every point on OSRM's map?
+```
+Both default to `--osrm http://localhost:5002`.
+
+**Quote formats:** the cached JSON (`{"points":[{"lat","lon"}...],"distance":...}` or that JSON as a string),
+`[[lat, lon], ...]`, `lat,lon` lines, or an encoded polyline (5 or 6 digits).
+
+## Getting a real Google quote
+
+The backend caches the quoted route at search for ~1 hour, in Redis under
+`Driver:Search:Request:<transactionId>` (`SharedLogic/Ride.hs`, `searchRequestKey`). The transaction id is the
+rider's search id (`atlas_app.search_request.id`).
+
+On prod: read-only, exact-key `GET` only (never `KEYS *`), and no `ORDER BY` on large tables. Prefer your own
+test searches; **don't select an estimate** (that sends requests to real drivers). Keep quotes in `local/` and
+delete them after use: they are real customers' trips.
+
+## Versions
+
+All versions find the **stretches** where Google's route is more than 50 m from OSRM's plain route (ignoring
+200 m at each end), then guide OSRM through them. The guided route is refused if it is longer than the quote by
+more than max(50 m, 3 %); the driver then gets the plain route.
+
+| Version | Guide points |
+|---|---|
+| `v1` | Backend logic: one point per stretch (the furthest from the plain route), placed with a /match window of ±200 m. |
+| `v2-1000` | /match over the whole stretch (Google's points filled every 20 m); in each part of ≤1000 m, the usable Google point furthest from the plain route. |
+| `v2-500`, `v2-250` | Same, parts of ≤500 m / ≤250 m. |
+| `v2-all` | Every usable Google point in the stretch (at most 450). |
+
+A Google point is **usable** if /match placed it within 15 m with no doubt, and it is >50 m inside the stretch.
+Picks are at least min(200 m, part ÷ 2) apart. A part with no usable point gets none.
+
+## Local stack tools (`local-stack/`)
+
+Need the Namma Yatri backend running locally, and `local/local.env.json` (copy of
+`local-stack/local.env.example.json`; newman fills the tokens).
+
+```bash
+local-stack/test-trips.sh                                # 10 Bangalore trips: book, read the quote, ask the backend
+local-stack/test-trips.sh -f examples/match-trips.txt
+local-stack/find-ride.sh                                 # the ride in progress and its cached quote
+local-stack/plot-route.py local/cached-route.json         # old single-route map (backend v1 logic)
+```
+The page's **Book a local ride** mode does the same and checks v1 against the backend's answer.
+These use the stack's OSRM (5001), which only covers lat 12.90–13.00, lon 77.55–77.65 (2024 map).

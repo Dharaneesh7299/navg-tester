@@ -1,0 +1,7 @@
+# Local only: tokens (local.env.json), prod quotes (customer trips), logs, ride outputs, old versions
+local/
+# OSRM map data (GBs): build with osrm/build-south-india.sh
+osrm/data
+__pycache__/
+*.pyc
+.DS_Store

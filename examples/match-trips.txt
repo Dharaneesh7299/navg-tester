@@ -1,0 +1,11 @@
+# name|pickup lat,lon|drop lat,lon|why this trip is hard for /match
+koramangala-to-indiranagar|12.935222,77.624481|12.971604,77.641264|The trip that looped with the old guide points (+342 m); Google's route has long straight gaps between points
+basavanagudi-to-cbd|12.944425,77.577447|12.968417,77.606103|Crosses the CBD: one-way streets, so the route depends on Google and OSM agreeing on directions
+madiwala-to-forum|12.9226,77.6174|12.9346,77.6113|Hosur Road with its flyover and the road below it: two roads drawn on top of each other
+indiranagar-to-old-airport-road|12.9784,77.6408|12.9590,77.6470|Domlur flyover over Old Airport Road: stacked roads plus service roads next to the main road
+cubbon-park-to-brigade-road|12.9763,77.5929|12.9700,77.6075|Brigade Road and Church Street one-ways: Google and OSM may disagree on a direction
+lalbagh-to-richmond-town|12.9507,77.5848|12.9655,77.6010|Richmond Circle and Hudson Circle: roundabouts, where the direction changes all the way round
+koramangala-short-hop|12.9352,77.6245|12.9420,77.6265|Very short trip (about 1 km): few Google points, and both ends are inside side streets
+jpnagar-to-ulsoor|12.9077,77.5851|12.9817,77.6286|Long trip across the city (about 10 km): more than 100 points once filled in, OSRM's default /match limit
+btm-to-silk-board-side|12.9166,77.6101|12.9180,77.6225|Silk Board junction: flyovers, ramps and the Outer Ring Road service roads all within a few metres
+hsr-to-domlur|12.9116,77.6389|12.9610,77.6387|Control case: Google and OSRM already agree here, so /match must reproduce the plain route

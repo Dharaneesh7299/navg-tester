@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide point versions</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --ink: #1d2430; --muted: #5b6575; --panel: #ffffffee; --line: #d6dbe3;
+          --pickup: #12a150; --drop: #d93a3a; --google: #ff7f0e; --plain: #2ca02c; --backend: #111; }
+  html, body { height: 100%; margin: 0; font: 13px/1.45 system-ui, -apple-system, sans-serif; color: var(--ink); background: #eef1f5; }
+  #map { position: absolute; inset: 0; }
+  .panel.right { left: auto; right: 12px; width: 290px; }
+  #layers h3 { font-size: 12px; margin: 8px 0 2px; border-top: 1px solid var(--line); padding-top: 6px; }
+  #layers label { display: block; margin: 1px 0; font-size: 12px; }
+  #layers label.sub { padding-left: 18px; color: var(--muted); }
+  .panel { position: absolute; z-index: 1000; top: 12px; left: 12px; width: 400px; max-width: calc(100% - 24px);
+           max-height: calc(100vh - 24px); overflow: auto; background: var(--panel); border: 1px solid var(--line);
+           border-radius: 10px; padding: 12px 14px; box-shadow: 0 4px 16px rgba(20, 30, 50, .15); box-sizing: border-box; }
+  h1 { font-size: 15px; margin: 0 0 6px; }
+  h2 { font-size: 13px; margin: 12px 0 4px; }
+  .hint { color: var(--muted); margin: 0 0 8px; }
+  .row { display: flex; gap: 6px; margin: 4px 0; align-items: center; }
+  .row > * { flex: 1; }
+  label.inline { display: flex; gap: 6px; align-items: center; flex: none; margin-right: 10px; }
+  input[type=text], input[type=number], textarea { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line);
+           border-radius: 6px; padding: 5px 6px; width: 100%; box-sizing: border-box; }
+  textarea { height: 70px; resize: vertical; }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 6px 8px; cursor: pointer; }
+  button.active { border-color: var(--ink); background: #e9edf3; font-weight: 600; }
+  #run { width: 100%; background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; margin-top: 8px; }
+  #run:disabled { opacity: .55; cursor: progress; }
+  .warn { background: #fff6e0; border: 1px solid #f0d48a; border-radius: 6px; padding: 5px 7px; margin: 6px 0; color: #6b4e00; }
+  .versions label { display: block; margin: 2px 0; }
+  .sw { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+  #status { margin-top: 8px; color: var(--muted); white-space: pre-wrap; }
+  table.cmp { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }
+  table.cmp th, table.cmp td { padding: 2px 4px; border-bottom: 1px solid #eceff3; text-align: right; vertical-align: top; }
+  table.cmp th:first-child, table.cmp td:first-child { text-align: left; color: var(--muted); }
+  td.best { background: #e7f6ee; font-weight: 600; }
+  #vlist tr[data-v] { cursor: pointer; }
+  .leaflet-control-layers-expanded { max-height: calc(100vh - 40px); overflow: auto; font-size: 12px; line-height: 1.5; }
+  #vlist tr.sel td { background: #eef3ff; }
+  .badge { display: inline-block; padding: 0 5px; border-radius: 4px; font-weight: 600; font-size: 11px; }
+  .badge.ok { background: #e7f6ee; color: #0d6b35; }
+  .badge.bad { background: #fbeaea; color: #a32020; }
+  .log { font: 11px/1.4 ui-monospace, Menlo, monospace; color: var(--muted); word-break: break-word; margin-top: 4px; }
+  .pin { width: 26px; height: 26px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #fff;
+         box-shadow: 0 1px 4px rgba(0,0,0,.4); display: grid; place-items: center; }
+  .pin span { transform: rotate(45deg); color: #fff; font: 700 12px system-ui; }
+  .num { color: #fff; border-radius: 50%; width: 18px; height: 18px; font: 10px/18px system-ui; text-align: center; border: 1px solid #fff; }
+  details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="panel">
+  <h1>Guide point versions</h1>
+  <p class="hint">Run several guide-point versions on the same quote and compare them.</p>
+
+  <div class="row">
+    <button type="button" class="src active" data-src="paste">Paste / draw quote</button>
+    <button type="button" class="src" data-src="book">Book a local ride</button>
+  </div>
+
+  <div id="paste-box">
+    <div class="hint">Paste Google's route (cached-route.json, [[lat,lon],…], "lat,lon" lines or an encoded polyline),
+      or pick <b>Draw</b> and click along the route. The first point is the driver's start, the last the drop.</div>
+    <textarea id="quote" placeholder="12.942153,77.622191&#10;12.9405,77.6250&#10;…"></textarea>
+    <div class="row">
+      <button type="button" id="draw">Draw on map</button>
+      <button type="button" id="undo">Undo point</button>
+      <button type="button" id="clear">Clear</button>
+    </div>
+  </div>
+
+  <div id="book-box" hidden>
+    <div class="warn">The local stack makes this quote with <b>OSRM, not Google</b>, so it rarely differs from the plain
+      route. Use it to check v1 gives exactly what the backend returns.</div>
+    <div class="row"><span style="flex:none;width:52px">Pickup</span><input type="text" id="pickup" placeholder="lat,lon"></div>
+    <div class="row"><span style="flex:none;width:52px">Drop</span><input type="text" id="drop" placeholder="lat,lon"></div>
+    <div class="row">
+      <button type="button" class="pinmode" data-pin="pickup">Click map: pickup</button>
+      <button type="button" class="pinmode" data-pin="drop">Click map: drop</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <span style="flex:none;width:130px">Google distance (m)</span>
+    <input type="number" id="gdist" placeholder="optional: Google's own km × 1000">
+  </div>
+  <div class="row">
+    <span style="flex:none;width:130px">Driver heading (°)</span>
+    <input type="number" id="bearing" placeholder="optional, 0–359">
+  </div>
+
+
+  <h2>Versions</h2>
+  <div class="versions" id="versions"></div>
+
+  <details>
+    <summary>Settings</summary>
+    <div class="row"><span style="flex:none;width:150px">/match spacing (m)</span><input type="number" id="spacing" value="20"></div>
+    <div class="row"><span style="flex:none;width:150px">Max /match points</span><input type="number" id="maxMatch" value="99"></div>
+    <div class="row"><span style="flex:none;width:150px">OSRM</span><input type="text" id="osrm" value="http://localhost:5002"></div>
+  </details>
+
+  <button type="button" id="run">Run</button>
+  <div id="status"></div>
+  <div id="result"></div>
+</div>
+<div class="panel right" id="rightpanel" hidden>
+  <h2 style="margin-top:0">Show on map</h2>
+  <div id="layers"></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const VERSIONS = [
+  ['v1', 'v1 · backend today (furthest point, /match window)', '#d62728', true],
+  ['v2-1000', 'v2 · stretch /match, 1 point per km', '#1f5fd6', true],
+  ['v2-500', 'v2 · stretch /match, 1 per 500 m', '#8e44ad', false],
+  ['v2-250', 'v2 · stretch /match, 1 per 250 m', '#00a8b5', false],
+  ['v2-all', 'v2 · stretch /match, every matched point', '#e377c2', false],
+];
+const colour = Object.fromEntries(VERSIONS.map(v => [v[0], v[2]]));
+document.getElementById('versions').innerHTML = VERSIONS.map(([id, label, c, on]) =>
+  `<label><input type="checkbox" value="${id}" ${on ? 'checked' : ''}> <span class="sw" style="background:${c}"></span>${label}</label>`).join('');
+
+const coverage = [[12.90, 77.55], [13.00, 77.65]];
+const map = L.map('map').fitBounds(coverage);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {maxZoom: 19, attribution: 'Tiles © Esri'}).addTo(map);
+L.rectangle(coverage, {color: '#5b6575', weight: 1, dashArray: '6 6', fill: false, interactive: false}).addTo(map);
+
+let source = 'paste', clickMode = null, drawn = null, pins = {}, results = null, control = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const pinIcon = (c, l) => L.divIcon({className: '', iconSize: [26, 26], iconAnchor: [13, 26], html: `<div class="pin" style="background:${c}"><span>${l}</span></div>`});
+
+document.querySelectorAll('.src').forEach(b => b.onclick = () => {
+  source = b.dataset.src;
+  document.querySelectorAll('.src').forEach(x => x.classList.toggle('active', x === b));
+  $('paste-box').hidden = source !== 'paste';
+  $('book-box').hidden = source !== 'book';
+  setClick(null);
+});
+function setClick(m) {
+  clickMode = m;
+  $('draw').classList.toggle('active', m === 'draw');
+  document.querySelectorAll('.pinmode').forEach(x => x.classList.toggle('active', x.dataset.pin === m));
+  map.getContainer().style.cursor = m ? 'crosshair' : '';
+}
+$('draw').onclick = () => setClick(clickMode === 'draw' ? null : 'draw');
+document.querySelectorAll('.pinmode').forEach(b => b.onclick = () => setClick(clickMode === b.dataset.pin ? null : b.dataset.pin));
+
+function quoteLines() { return $('quote').value.split('\n').map(s => s.trim()).filter(Boolean); }
+function redrawDrawn() {
+  if (drawn) drawn.remove();
+  const pts = quoteLines().map(l => l.split(',').map(Number)).filter(p => p.length === 2 && p.every(isFinite));
+  drawn = L.layerGroup([L.polyline(pts, {color: css('--google'), weight: 3}),
+    ...pts.map((p, i) => L.circleMarker(p, {radius: 4, color: css('--google'), fillColor: '#fff', fillOpacity: 1, weight: 2}).bindTooltip(`point ${i}`))]).addTo(map);
+}
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+$('undo').onclick = () => { const l = quoteLines(); l.pop(); $('quote').value = l.join('\n'); redrawDrawn(); };
+$('clear').onclick = () => { $('quote').value = ''; redrawDrawn(); };
+$('quote').addEventListener('input', () => { if (/^\s*-?\d/.test($('quote').value)) redrawDrawn(); });
+
+map.on('click', e => {
+  const t = `${e.latlng.lat.toFixed(6)},${e.latlng.lng.toFixed(6)}`;
+  if (clickMode === 'draw') {
+    $('quote').value = [...quoteLines(), t].join('\n');
+    redrawDrawn();
+  } else if (clickMode === 'pickup' || clickMode === 'drop') {
+    $(clickMode).value = t;
+    setPin(clickMode);
+    setClick(clickMode === 'pickup' && !$('drop').value ? 'drop' : null);
+  }
+});
+function parseLL(s) { const p = s.split(',').map(Number); return p.length === 2 && p.every(isFinite) ? p : null; }
+function setPin(which) {
+  const ll = parseLL($(which).value);
+  if (pins[which]) pins[which].remove();
+  if (ll) pins[which] = L.marker(ll, {icon: pinIcon(which === 'pickup' ? css('--pickup') : css('--drop'), which === 'pickup' ? 'A' : 'B')}).addTo(map);
+}
+['pickup', 'drop'].forEach(w => $(w).addEventListener('change', () => setPin(w)));
+
+$('run').onclick = async () => {
+  const versions = [...document.querySelectorAll('#versions input:checked')].map(x => x.value);
+  if (!versions.length) { $('status').textContent = 'Pick at least one version.'; return; }
+  const req = {source, versions, googleDistance: $('gdist').value, bearing: $('bearing').value,
+               spacing: $('spacing').value, maxMatch: $('maxMatch').value, osrm: $('osrm').value};
+  if (source === 'paste') {
+    req.quoteText = $('quote').value;
+    if (!req.quoteText.trim()) { $('status').textContent = 'Paste or draw the quote first.'; return; }
+  } else {
+    req.pickup = parseLL($('pickup').value); req.drop = parseLL($('drop').value);
+    if (!req.pickup || !req.drop) { $('status').textContent = 'Give pickup and drop as lat,lon.'; return; }
+  }
+  $('run').disabled = true;
+  $('status').textContent = source === 'book' ? 'Booking a ride and running the versions… (10–40 s)' : 'Running the versions…';
+  clearResults();
+  $('result').innerHTML = '';
+  $('result').innerHTML = '';
+  try {
+    const d = await (await fetch('/run', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(req)})).json();
+    if (!d.ok) { $('status').textContent = 'Failed: ' + d.error; return; }
+    $('status').textContent = d.ride ? `Ride ${d.ride} booked and started.` : '';
+    show(d);
+  } catch (e) {
+    $('status').textContent = 'Could not reach the test server: ' + e;
+  } finally {
+    $('run').disabled = false;
+  }
+};
+
+// Takes every line, pin and point of the previous run off the map (they were added to the map one by one,
+// so removing only their group left them drawn).
+function clearResults() {
+  if (results) { results.eachLayer(l => map.removeLayer(l)); results = null; }
+  if (control) { control.remove(); control = null; }
+  if ($('layers')) $('layers').innerHTML = '';
+  if ($('rightpanel')) $('rightpanel').hidden = true;
+}
+
+function show(d) {
+  clearResults();
+  if (control) control.remove();
+  const R = d.results, all = [], items = [];
+  let group = 'On the map';
+  const m = v => v == null ? '—' : Math.round(v).toLocaleString();
+  const sw = c => `<span class="sw" style="background:${c}"></span>`;
+  // Every toggle lives in the panel on the right of the map; ticked = drawn.
+  const add = (label, layer, on, disabled = false) => { items.push({label, layer, on: on && !disabled, group, disabled}); all.push(layer); };
+
+  // Source = the quote's first point (where the driver starts), destination = its last point (the drop)
+  const src = d.quoted[0], dst = d.quoted[d.quoted.length - 1];
+  add(`${sw(css('--pickup'))}<b>A</b> = start (source) · <b>B</b> = drop (destination)`, L.layerGroup([
+    L.marker(src, {icon: pinIcon(css('--pickup'), 'A'), zIndexOffset: 1000}).bindTooltip(`A · start (source) ${src[0].toFixed(5)}, ${src[1].toFixed(5)}`),
+    L.marker(dst, {icon: pinIcon(css('--drop'), 'B'), zIndexOffset: 1000}).bindTooltip(`B · drop (destination) ${dst[0].toFixed(5)}, ${dst[1].toFixed(5)}`),
+  ]), true);
+  add(`${sw(css('--google'))}Google quote (${m(d.quoteDistance)} m)`, L.polyline(d.quoted, {color: css('--google'), weight: 3}), true);
+  if (R[0] && R[0].plainLine)
+    add(`${sw(css('--plain'))}Plain route (${m(R[0].plainDistance)} m)`, L.polyline(R[0].plainLine, {color: css('--plain'), weight: 9, opacity: .4}), true);
+  add(`${sw(css('--google'))}Google's points`, L.layerGroup(d.quoted.map((p, i) => L.circleMarker(p, {radius: 3, color: css('--google'), fillColor: '#fff', fillOpacity: 1, weight: 2}).bindTooltip('Google point ' + i))), false);
+  if (d.backend && d.backend.line && d.backend.line.length)
+    add(`${sw('#111')}Backend returned`, L.polyline(d.backend.line, {color: css('--backend'), weight: 1.5}), true);
+
+  R.forEach((r, k) => {
+    const c = colour[r.version], first = k === 0;
+    group = r.version;
+    if (r.line && r.line.length)
+      add(`${sw(c)}<b>${r.version}</b> output: ${r.decision} ${m(r.distance)} m`,
+          L.polyline(r.line, {color: c, weight: 5, opacity: .9}).bindTooltip(`${r.version} output: ${r.decision}, ${m(r.distance)} m`), first);
+    // The refused guided route is always listed, so it is clear when there is none to draw
+    if (r.decision !== 'GUIDED' && r.guidedLine && r.guidedLine.length)
+      add(`${sw(c)}${r.version} <b>refused</b> guided route ${m(r.guidedDistance)} m (dashed)`,
+          L.polyline(r.guidedLine, {color: c, weight: 3.5, opacity: .9, dashArray: '8 6'}).bindTooltip(`${r.version}: refused guided route, ${m(r.guidedDistance)} m (${r.reason})`), first);
+    else if (r.decision !== 'GUIDED')
+      add(`${sw(c)}${r.version} refused guided route: <i>none, OSRM built no route${r.reason === 'guide_points_refused' ? ' (it rejected the guide points)' : ''}</i>`, L.layerGroup(), false, true);
+    else
+      add(`${sw(c)}${r.version} refused guided route: <i>none, the guided route was used</i>`, L.layerGroup(), false, true);
+    add(`${sw(c)}${r.version} guide points (${r.guides.length})`,
+        L.layerGroup(r.guides.map((p, i) => L.marker(p.point, {icon: L.divIcon({className: '', html: `<div class="num" style="background:${c}">${i + 1}</div>`, iconSize: [18, 18]})})
+          .bindTooltip(`${r.version} #${i + 1} · ${esc(p.road || '(no name)')} · ${p.along} m along · moved ${p.snap ?? '-'} m`))), first);
+    add(`${sw(c)}${r.version} /match dots`, L.layerGroup([...r.matchSent.map(p => L.circleMarker(p, {radius: 2, color: c, weight: 1})),
+                                                          ...r.matched.map(p => L.circleMarker(p, {radius: 2, color: '#000', weight: 1}))]), false);
+  });
+  results = L.layerGroup(all);
+  // The toggles, in the panel on the right: a tick per item; a version's own tick switches all its items.
+  $('rightpanel').hidden = false;
+  const groups = [...new Set(items.map(i => i.group))];
+  $('layers').innerHTML = groups.map((g, gi) => {
+    const own = items.map((it, i) => [it, i]).filter(([it]) => it.group === g);
+    const head = g === 'On the map' ? `<h3>${g}</h3>`
+      : `<h3><label><input type="checkbox" data-group="${gi}" ${own.some(([it]) => it.on) ? 'checked' : ''}> ${sw(colour[g])}${g}</label></h3>`;
+    return head + own.map(([it, i]) => `<label class="${g === 'On the map' ? '' : 'sub'}"><input type="checkbox" data-item="${i}" ${it.on ? 'checked' : ''} ${it.disabled ? 'disabled' : ''}> ${it.label}</label>`).join('');
+  }).join('');
+  const apply = () => items.forEach((it, i) => document.querySelector(`#layers input[data-item="${i}"]`).checked ? it.layer.addTo(map) : it.layer.remove());
+  document.querySelectorAll('#layers input[data-item]').forEach(b => b.onchange = apply);
+  document.querySelectorAll('#layers input[data-group]').forEach(b => b.onchange = () => {
+    const g = groups[+b.dataset.group];
+    items.forEach((it, i) => { if (it.group === g && !/\/match/.test(it.label)) document.querySelector(`#layers input[data-item="${i}"]`).checked = b.checked; });
+    apply();
+  });
+  apply();
+  map.fitBounds(L.polyline(d.quoted).getBounds(), {padding: [40, 40]});
+
+  const why = r => r.decision === 'GUIDED' ? 'follows Google' : {
+    guided_too_long: 'too long', guide_points_refused: 'points refused', follows_quote: 'already same as Google',
+    no_usable_guide_points: 'no usable points'}[r.reason] || r.reason;
+  const rows = R.map(r => `<tr>
+      <td>${sw(colour[r.version])}${r.version}</td>
+      <td><span class="badge ${r.decision === 'GUIDED' ? 'ok' : 'bad'}">${r.decision}</span> <span class="log">${esc(why(r))}</span></td>
+      <td>${m(r.distance)} m<br><span class="log">${r.distance == null ? '' : (r.distance - r.quote >= 0 ? '+' : '') + m(r.distance - r.quote)}</span></td>
+      <td>${r.guides.length}</td>
+      <td>${r.osrmMs} ms</td></tr>`).join('');
+  const detailRows = [
+    ['Guided m (before check)', r => m(r.guidedDistance)],
+    ['Stretches / dropped', r => `${r.stretches.length} / ${r.stretches.filter(s => s.dropped).length}`],
+    ['/match points sent', r => r.matchSent.length],
+    ['OSRM calls', r => r.calls.length],
+    ['Google m off the route', r => m(r.measure.quoteOff)],
+    ['Route m off Google', r => m(r.measure.routeOff)],
+  ];
+  const detail = `<table class="cmp"><tr><th></th>${R.map(r => `<th>${r.version}</th>`).join('')}</tr>` +
+    detailRows.map(([n, f]) => `<tr><td>${n}</td>${R.map(r => `<td>${f(r)}</td>`).join('')}</tr>`).join('') + '</table>';
+  const notes = R.flatMap(r => [
+    ...r.stretches.filter(s => s.dropped).map(s => `${r.version}: stretch ${s.start}–${s.end} m dropped: ${s.dropped}`),
+    ...r.problems.map(p => `${r.version}: ${p}`)]);
+  let parity = '';
+  if (d.backend) {
+    const v1 = R.find(r => r.version === 'v1');
+    const kind = d.backend.followsSearchRoute === true ? 'GUIDED' : d.backend.followsSearchRoute === false ? 'PLAIN' : '?';
+    if (v1) {
+      const same = kind === v1.decision && d.backend.distance != null && Math.abs(d.backend.distance - v1.distance) < 1;
+      parity = `<div class="${same ? '' : 'warn'}">Backend: ${kind} · ${m(d.backend.distance)} m — ${same ? 'same as v1 ✔' : 'differs from v1'}</div>`;
+    }
+  }
+  $('result').innerHTML = `
+    <div class="log">Google ${m(d.quoteDistance)} m · plain ${m(R[0] && R[0].plainDistance)} m · allowed +${m(R[0] && R[0].allowedExtra)} m</div>
+    <table class="cmp" id="vlist">
+      <tr><th>Version</th><th>Status</th><th>Route</th><th>Points</th><th>Time</th></tr>${rows}
+    </table>
+    <div class="log">Pick what to draw in the panel on the right.</div>
+    ${parity}
+    <details><summary>More details</summary>${detail}${notes.length ? `<div class="log">${notes.map(esc).join('<br>')}</div>` : ''}</details>`;
+}
+</script>
+</body>
+</html>
