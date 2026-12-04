@@ -41,6 +41,7 @@
   #vlist tr[data-v] { cursor: pointer; }
   .leaflet-control-layers-expanded { max-height: calc(100vh - 40px); overflow: auto; font-size: 12px; line-height: 1.5; }
   #vlist tr.sel td { background: #eef3ff; }
+  .num.rej { background: #fff; border: 2px solid; font-weight: 700; }
   .badge { display: inline-block; padding: 0 5px; border-radius: 4px; font-weight: 600; font-size: 11px; }
   .badge.ok { background: #e7f6ee; color: #0d6b35; }
   .badge.bad { background: #fbeaea; color: #a32020; }
@@ -102,6 +103,7 @@
     <summary>Settings</summary>
     <div class="row"><span style="flex:none;width:150px">/match spacing (m)</span><input type="number" id="spacing" value="20"></div>
     <div class="row"><span style="flex:none;width:150px">Max /match points</span><input type="number" id="maxMatch" value="99"></div>
+    <div class="row"><span style="flex:none;width:150px">Start/end margin (m)</span><input type="number" id="endMargin" value="0" title="v2/v3: metres at the start and end of the trip where no stretch is looked for. 0 = the whole trip. v1 always uses 200 (backend)."></div>
     <div class="row"><span style="flex:none;width:150px">OSRM</span><input type="text" id="osrm" value="http://localhost:5002"></div>
   </details>
 
@@ -121,6 +123,8 @@ const VERSIONS = [
   ['v2-500', 'v2 · stretch /match, 1 per 500 m', '#8e44ad', false],
   ['v2-250', 'v2 · stretch /match, 1 per 250 m', '#00a8b5', false],
   ['v2-all', 'v2 · stretch /match, every matched point', '#e377c2', false],
+  ['v3-1', 'v3-1 · v1 + up to 2 correction passes the v1 way', '#ff9896', true],
+  ['v3-2', 'v3-2 · v2-1000 + up to 2 correction passes the v2 way', '#8c564b', true],
 ];
 const colour = Object.fromEntries(VERSIONS.map(v => [v[0], v[2]]));
 document.getElementById('versions').innerHTML = VERSIONS.map(([id, label, c, on]) =>
@@ -187,7 +191,7 @@ $('run').onclick = async () => {
   const versions = [...document.querySelectorAll('#versions input:checked')].map(x => x.value);
   if (!versions.length) { $('status').textContent = 'Pick at least one version.'; return; }
   const req = {source, versions, googleDistance: $('gdist').value, bearing: $('bearing').value,
-               spacing: $('spacing').value, maxMatch: $('maxMatch').value, osrm: $('osrm').value};
+               spacing: $('spacing').value, maxMatch: $('maxMatch').value, endMargin: $('endMargin').value, osrm: $('osrm').value};
   if (source === 'paste') {
     req.quoteText = $('quote').value;
     if (!req.quoteText.trim()) { $('status').textContent = 'Paste or draw the quote first.'; return; }
@@ -260,7 +264,19 @@ function show(d) {
       add(`${sw(c)}${r.version} refused guided route: <i>none, the guided route was used</i>`, L.layerGroup(), false, true);
     add(`${sw(c)}${r.version} guide points (${r.guides.length})`,
         L.layerGroup(r.guides.map((p, i) => L.marker(p.point, {icon: L.divIcon({className: '', html: `<div class="num" style="background:${c}">${i + 1}</div>`, iconSize: [18, 18]})})
-          .bindTooltip(`${r.version} #${i + 1} · ${esc(p.road || '(no name)')} · ${p.along} m along · moved ${p.snap ?? '-'} m`))), first);
+          .bindTooltip(`${r.version} #${i + 1}${p.pass ? ' · pass ' + p.pass : ''} · ${esc(p.road || '(no name)')} · ${p.along} m along · moved ${p.snap ?? '-'} m`))), first);
+    // v3: the correction points a pass dropped, and the leg they would have made (dotted)
+    if (r.rejectedPoints) {
+      add(`${sw(c)}${r.version} rejected points (${r.rejectedPoints.length})`,
+          L.layerGroup(r.rejectedPoints.map(p => L.marker(p.point, {icon: L.divIcon({className: '',
+              html: `<div class="num rej" style="border-color:${c};color:${c}">✕</div>`, iconSize: [18, 18]})})
+            .bindTooltip(`${r.version} rejected · pass ${p.pass} · ${esc(p.road || '(no name)')} · ${p.along} m along · leg ${p.leg[0]}–${p.leg[1]} m: ${p.why}`))),
+          first && r.rejectedPoints.length > 0, r.rejectedPoints.length === 0);
+      add(`${sw(c)}${r.version} rejected legs (dotted)`,
+          L.layerGroup(r.rejectedLegs.map(l => L.polyline(l.line, {color: c, weight: 3, opacity: .9, dashArray: '2 6'})
+            .bindTooltip(`${r.version} pass ${l.pass} · leg ${l.from}–${l.to} m with the rejected point(s): ${l.metresBefore}→${l.metresAfter} m, off Google ${l.offBefore}→${l.offAfter} m · ${l.why}`))),
+          first && r.rejectedLegs.length > 0, r.rejectedLegs.length === 0);
+    }
     add(`${sw(c)}${r.version} /match dots`, L.layerGroup([...r.matchSent.map(p => L.circleMarker(p, {radius: 2, color: c, weight: 1})),
                                                           ...r.matched.map(p => L.circleMarker(p, {radius: 2, color: '#000', weight: 1}))]), false);
   });
@@ -298,14 +314,25 @@ function show(d) {
     ['Stretches / dropped', r => `${r.stretches.length} / ${r.stretches.filter(s => s.dropped).length}`],
     ['/match points sent', r => r.matchSent.length],
     ['OSRM calls', r => r.calls.length],
+    ['Correction passes (v3-*)', r => r.passes ? `${r.passes.length - 1} · +${r.passes.slice(1).reduce((n, ps) => n + ps.kept, 0)} pts kept` : '—'],
     ['Google m off the route', r => m(r.measure.quoteOff)],
     ['Route m off Google', r => m(r.measure.routeOff)],
   ];
   const detail = `<table class="cmp"><tr><th></th>${R.map(r => `<th>${r.version}</th>`).join('')}</tr>` +
     detailRows.map(([n, f]) => `<tr><td>${n}</td>${R.map(r => `<td>${f(r)}</td>`).join('')}</tr>`).join('') + '</table>';
+  // every OSRM call of every version, in order, with its time
+  const callsTable = R.map(r => `<details><summary>${sw(colour[r.version])}${r.version}: ${r.calls.length} OSRM calls · ${r.osrmMs} ms</summary>
+    <table class="cmp"><tr><th>#</th><th>call</th><th>for</th><th>points</th><th>request KB</th><th>ms</th></tr>` +
+    r.calls.map((c, i) => `<tr><td>${i + 1}</td><td>${c.kind}</td><td style="text-align:left">${esc(c.for || '')}</td><td>${c.points}</td>
+      <td>${(c.urlChars / 1024).toFixed(1)}</td><td>${c.ms}</td></tr>`).join('') + '</table></details>').join('');
   const notes = R.flatMap(r => [
     ...r.stretches.filter(s => s.dropped).map(s => `${r.version}: stretch ${s.start}–${s.end} m dropped: ${s.dropped}`),
-    ...r.problems.map(p => `${r.version}: ${p}`)]);
+    ...r.problems.map(p => `${r.version}: ${p}`),
+    ...(r.passes || []).map(ps => ps.pass === 1
+      ? `${r.version} pass 1: ${ps.points} points, ${ps.distance} m, ${ps.remaining} stretch(es) still off`
+      : `${r.version} pass ${ps.pass}: ${ps.stretchesOff} stretch(es) off, ${ps.newPoints} new point(s), ${ps.kept} kept`
+        + (ps.distance != null ? `, now ${ps.distance} m, ${ps.remaining} still off` : '') + (ps.stop ? ` — stopped: ${ps.stop}` : '')
+        + [...ps.legsKept, ...ps.legsDropped].map(l => ` · leg ${l.from}–${l.to} m: off ${l.offBefore}→${l.offAfter} m, ${l.metresBefore}→${l.metresAfter} m ${l.why ? 'dropped (' + l.why + ')' : 'kept'}`).join(''))]);
   let parity = '';
   if (d.backend) {
     const v1 = R.find(r => r.version === 'v1');
@@ -322,7 +349,7 @@ function show(d) {
     </table>
     <div class="log">Pick what to draw in the panel on the right.</div>
     ${parity}
-    <details><summary>More details</summary>${detail}${notes.length ? `<div class="log">${notes.map(esc).join('<br>')}</div>` : ''}</details>`;
+    <details><summary>More details</summary>${detail}${callsTable}${notes.length ? `<div class="log">${notes.map(esc).join('<br>')}</div>` : ''}</details>`;
 }
 </script>
 </body>

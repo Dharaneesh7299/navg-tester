@@ -172,7 +172,8 @@ def run(req):
     out["quoted"] = quoted
     out["quoteDistance"] = distance or proto.cumulative(quoted)[-1]
     out["quoteDistanceGiven"] = bool(distance)
-    out["results"] = proto.run_all(versions, osrm, quoted, quote_meters=distance, bearing=bearing,
+    end_margin = float(req["endMargin"]) if req.get("endMargin") not in (None, "") else proto.DEFAULT_V2_END_MARGIN
+    out["results"] = proto.run_all(versions, osrm, quoted, quote_meters=distance, bearing=bearing, end_margin=end_margin,
                                    spacing=spacing, max_match=max_match)
     return out
 

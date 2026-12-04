@@ -80,6 +80,12 @@ more than max(50 m, 3 %); the driver then gets the plain route.
 | `v2-1000` | /match over the whole stretch (Google's points filled every 20 m); in each part of ≤1000 m, the usable Google point furthest from the plain route. |
 | `v2-500`, `v2-250` | Same, parts of ≤500 m / ≤250 m. |
 | `v2-all` | Every usable Google point in the stretch (at most 450). |
+| `v3-1` | `v1`, then up to 2 **correction passes** picked the v1 way (furthest point of each stretch still off, /match window). |
+| `v3-2` | `v2-1000`, then up to 2 **correction passes** picked the v2 way (stretch /match, 1 Google point per km part). |
+
+In both v3 versions, a correction pass looks only where the guided route is still >50 m off Google, measured against that guided route. New points are kept **leg by leg**: a leg keeps its new points only if it gets ≥20 m closer to Google and not too long; otherwise they're dropped and the leg stays as it was.
+
+**Start and end:** v1 (like the backend) looks for no stretch within 200 m of the trip's start or end. v2/v3 use the **whole trip** by default (`--end-margin 0`, page: Settings → Start/end margin), because a wrong side near pickup or drop is a real error. `--end-margin 200` restores the backend's rule.
 
 A Google point is **usable** if /match placed it within 15 m with no doubt, and it is >50 m inside the stretch.
 Picks are at least min(200 m, part ÷ 2) apart. A part with no usable point gets none.
