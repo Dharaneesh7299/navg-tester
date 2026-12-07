@@ -90,16 +90,16 @@ def google_route(data):
     return (routes[0][0], routes[0][1]) if routes else None
 
 
-def _duplicate(pts, kept):
-    """True if this route is (almost) the same roads as one already kept."""
-    for other in kept:
-        sample = proto.samples(pts, 50, 0)
+def _duplicate_of(pts, kept):
+    """The index of a kept route on (almost) the same roads as this one, or None. kept: [(index, points)]."""
+    sample = proto.samples(pts, 50, 0)
+    for j, other in kept:
         if not sample:
             continue
         far = sum(1 for p, _ in sample if proto.meters_to_line(other, p) > proto.DIVERGENCE_METERS)
         if far < DUPLICATE_SHARE * len(sample):
-            return True
-    return False
+            return j
+    return None
 
 
 def _quote_from(value):
@@ -142,10 +142,31 @@ def _row_quote(row, number):
     return rid, []
 
 
-def load(text):
+DEFAULT_DISTANCE_WEIGHT = 70    # rider_config.distance_weightage: the spec's default; check the city's real value
+
+
+def picked_route(routes, distance_weight=DEFAULT_DISTANCE_WEIGHT):
+    """Which of Google's routes the rider app keeps for the ride (its fare and the navigation quote), as
+    getEfficientRouteInfo (shared-kernel Maps/Utils.hs) does: each route scores
+    distance_weight x (shortest distance / its distance) + (100 - distance_weight) x (fastest time / its time),
+    the highest wins (the first on a tie); a route with no distance or time scores 0.
+    routes: [(points, distance, duration)]. Not modelled: the toll filter applied first when tolls must be used."""
+    ds = [d for _, d, _ in routes if d]
+    ts = [t for _, _, t in routes if t]
+    if not ds or not ts:
+        return 0
+    min_d, min_t = min(ds), min(ts)
+    scores = [(min_d / d) * distance_weight + (min_t / t) * (100 - distance_weight) if d and t else 0
+              for _, d, t in routes]
+    return scores.index(max(scores))
+
+
+def load(text, distance_weight=DEFAULT_DISTANCE_WEIGHT, only_picked=False):
     """[(id, points, distance, meta)] and [(id, why)] for rows that hold no quote. Every route of a Google
-    answer is a test: id "<search>#<n>", meta {search, route, of}. An alternative on (almost) the same roads as an
-    earlier one is skipped."""
+    answer is a test: id "<search>#<n>", meta {search, route, of, picked, googleSeconds}. An alternative on
+    (almost) the same roads as an earlier one is skipped. picked: the route the rider app keeps (see picked_route);
+    if it is skipped as the same roads as an earlier route, that route is marked instead.
+    only_picked: keep just that route of each search."""
     text = text.lstrip("﻿").strip()
     rows = []
     if not text:
@@ -181,13 +202,21 @@ def load(text):
         if not routes:
             skipped.append((rid, "no column holds a quote"))
             continue
-        kept = []
+        pick = picked_route(routes, distance_weight)
+        kept, same_as = [], {}
         for k, (pts, distance, _) in enumerate(routes):
-            if _duplicate(pts, [routes[j][0] for j in kept]):
+            twin = _duplicate_of(pts, [(j, routes[j][0]) for j in kept])
+            if twin is not None:
+                same_as[k] = twin
                 skipped.append((f"{rid}#{k + 1}", "same roads as another of its routes"))
                 continue
             kept.append(k)
-            meta = {"search": rid, "route": k + 1, "of": len(routes)}
+        pick = same_as.get(pick, pick)
+        for k in kept:
+            if only_picked and k != pick:
+                continue
+            pts, distance, seconds = routes[k]
+            meta = {"search": rid, "route": k + 1, "of": len(routes), "picked": k == pick, "googleSeconds": seconds}
             quotes.append((rid if len(routes) == 1 else f"{rid}#{k + 1}", pts, distance, meta))
     return quotes, skipped
 
@@ -217,7 +246,7 @@ def _one(rid, quoted, distance, versions, base, settings, meta=None):
     row["plain"] = {"distance": round(first["plainDistance"]), "quoteOff": pm["quoteOff"], "routeOff": pm["routeOff"]}
     for r in results:
         m = r.get("measure") or {}
-        route_calls = [c for c in r["calls"] if c["kind"] == "route"]
+        route_calls = [c for c in r["calls"] if c["kind"] in ("route", "matchroute")]
         row["versions"][r["version"]] = {
             "decision": r["decision"], "reason": r["reason"], "outcome": outcome(r),
             "distance": round(r["distance"]) if r.get("distance") is not None else None,
@@ -296,6 +325,8 @@ class Job:
                "state": self.state, "done": len(done), "total": len(self.quotes),
                "seconds": round((self.finished or time.time()) - self.started),
                "summary": summarise(done, self.versions),
+               "summaryPicked": summarise([r for r in done if r.get("picked")], self.versions),
+               "pick": getattr(self, "pick", None),
                "searches": len({q[3]["search"] for q in self.quotes})}
         if rows:
             out["rows"] = done if geo else [{k: v for k, v in r.items() if k != "geo"} for r in done]
@@ -337,6 +368,8 @@ def load_job(jobs_dir, job_id):
         for r in rows:
             score_row(r)
         job["summary"] = summarise(rows, job["versions"])
+        if any(r.get("picked") for r in rows):
+            job["summaryPicked"] = summarise([r for r in rows if r.get("picked")], job["versions"])
         job["rescored"] = True
         meta = Path(jobs_dir) / f"{Path(job_id).name}.meta.json"
         try:   # keep the jobs list in step with the new rule
@@ -457,6 +490,117 @@ def summarise(rows, versions):
     return out
 
 
+# ---------- importing a Disha Navigation Testing job ----------
+
+def import_disha(texts, name, jobs_dir, extra_share=proto.DEFAULT_EXTRA_SHARE):
+    """A job from Disha's own results (GET /api/navsim/jobs/<job>/results, saved as JSON; several pages may be given),
+    so Disha's routes are drawn and scored here exactly as Disha's OSRM built them (nothing is re-run).
+    Each logic's polyline is the route the driver gets (a PLAIN verdict carries the plain line); refused guided
+    routes are not stored by Disha, so none is drawn. Scored with this page's length rule; Disha's own overlap,
+    U-turn count and reason are kept in each version's problem text."""
+    rows_in, seen = [], set()
+    for text in texts:
+        text = text.lstrip("\ufeff")
+        data = json.loads(text) if text.lstrip()[:1] in "{[" else _disha_csv_rows(text)
+        for r in (data.get("rows") if isinstance(data, dict) else data) or []:
+            key = (r.get("call_id"), r.get("txn_id"), r.get("route_index"))
+            if key not in seen:
+                seen.add(key)
+                rows_in.append(r)
+    if not rows_in:
+        raise ValueError("no rows found: use the job's 'Download CSV', or the JSON of /api/navsim/jobs/<job>/results")
+    poly = lambda t: proto.decode_polyline(t, 5) if t else []
+    versions, rows = [], []
+    for r in rows_in:
+        strat = r.get("strategies") or {}
+        for v in strat:
+            if v != "plain" and v not in versions:
+                versions.append(v)
+        search = str(r.get("txn_id") or r.get("call_id"))
+        of = r.get("routes_offered") or 1
+        k = (r.get("route_index") or 0) + 1
+        quoted = poly(r.get("google_polyline"))
+        quote = round(r.get("quoted_meters") or (proto.cumulative(quoted)[-1] if len(quoted) > 1 else 0))
+        row = {"id": search if of <= 1 else f"{search}#{k}", "search": search, "route": k, "of": of, "picked": True,
+               "callId": r.get("call_id"), "points": len(quoted), "quote": quote, "ms": 0, "versions": {},
+               "geo": {"quoted": [[round(a, 5), round(b, 5)] for a, b in quoted], "plain": [], "versions": {}}}
+        p = strat.get("plain") or {}
+        if not quoted or p.get("distance_m") is None:
+            row["skipped"] = "no Google line or plain route in the Disha row"
+            rows.append(row)
+            continue
+        row["geo"]["plain"] = [[round(a, 5), round(b, 5)] for a, b in poly(p.get("polyline"))]
+        row["allowedOff"] = round(allowed_off(quote, extra_share))
+        row["plain"] = {"distance": round(p["distance_m"]), "quoteOff": _r(p.get("quote_off_m")), "routeOff": _r(p.get("route_off_m"))}
+        for v, x in strat.items():
+            if v == "plain":
+                continue
+            failed = x.get("status") == "error"
+            note = (f"Disha: {x.get('reason') or '-'}"
+                    + (f" · overlap {round(100 * x['overlap'])} %" if x.get("overlap") is not None else "")
+                    + (f" · {x['uturns']} reversal(s)" if x.get("uturns") else "")
+                    + (f" · {x['error']}" if x.get("error") else ""))
+            row["versions"][v] = {
+                "decision": "ERROR" if failed else (x.get("decision") or "PLAIN"), "reason": x.get("reason") or "",
+                "outcome": "rejected", "distance": None if failed or x.get("distance_m") is None else round(x["distance_m"]),
+                "quoteOff": _r(x.get("quote_off_m")), "routeOff": _r(x.get("route_off_m")),
+                "guides": x.get("guide_points") or 0, "calls": x.get("osrm_calls") or 0, "osrmMs": 0,
+                "guided": None, "allowed": row["allowedOff"], "stretches": 0, "dropped": 0, "droppedWhy": [],
+                "problem": note, "maxRouteUrl": 0, "dishaOverlap": x.get("overlap"), "dishaUturns": x.get("uturns")}
+            row["versions"][v]["outcome"] = outcome(row["versions"][v])
+            row["geo"]["versions"][v] = {
+                "line": [[round(a, 5), round(b, 5)] for a, b in poly(x.get("polyline"))], "refused": [],
+                "guides": [{"p": [round(g[0], 5), round(g[1], 5)], "road": "", "along": None} for g in x.get("guide_geo") or []]}
+        rows.append(score_row(row))
+    job_id = time.strftime("%Y%m%d-%H%M%S")
+    full = {"id": job_id, "source": f"Disha import: {name}", "versions": versions, "osrm": "Disha (imported, not re-run)",
+            "settings": {"extra_share": extra_share, "imported": "disha"}, "workers": 0,
+            "startedAt": time.strftime("%Y-%m-%d %H:%M:%S"), "state": "done", "done": len(rows), "total": len(rows),
+            "seconds": 0, "summary": summarise(rows, versions), "summaryPicked": None,
+            "pick": {"onlyPicked": True, "distanceWeight": "Disha's"},
+            "searches": len({r["search"] for r in rows}), "rows": rows}
+    save_job(jobs_dir, full)
+    return full
+
+
+_DISHA_NUM = {"distance_m", "duration_s", "overlap", "quote_off_m", "route_off_m", "quoted_meters", "quoted_seconds"}
+_DISHA_INT = {"uturns", "guide_points", "hinted_guide_points", "remaining_divergences", "osrm_calls", "route_index",
+              "routes_offered", "quote_points"}
+
+
+def _disha_cell(col, v):
+    if v in (None, ""):
+        return None
+    try:
+        return float(v) if col in _DISHA_NUM else int(float(v)) if col in _DISHA_INT else v
+    except ValueError:
+        return v
+
+
+def _disha_csv_rows(text):
+    """The job's 'Download CSV' (navsim_run.write_csv): one row per quote, "<logic>.<column>" side by side and
+    "<logic>.polyline" at the end; the same shape as the results API, minus the guide points' positions."""
+    csv.field_size_limit(sys.maxsize)
+    out = []
+    for rec in csv.DictReader(io.StringIO(text)):
+        row, strat = {}, {}
+        for col, v in rec.items():
+            if col is None:
+                continue
+            logic, dot, field = col.partition(".")
+            if dot and col != "google_polyline":
+                strat.setdefault(logic, {})[field] = _disha_cell(field, v)
+            else:
+                row[col] = _disha_cell(col, v)
+        row["strategies"] = strat
+        out.append(row)
+    return out
+
+
+def _r(x):
+    return None if x is None else round(x)
+
+
 # ---------- CLI ----------
 
 def main():
@@ -471,17 +615,21 @@ def main():
     ap.add_argument("--end-margin", type=float, default=proto.DEFAULT_V2_END_MARGIN)
     ap.add_argument("--extra-share", type=float, default=proto.DEFAULT_EXTRA_SHARE * 100,
                     help="%% a guided route may be longer than Google's (or 50 m, whichever is more); default 5")
+    ap.add_argument("--distance-weight", type=float, default=DEFAULT_DISTANCE_WEIGHT,
+                    help="rider_config.distance_weightage, to find the route the rider app keeps (default 70)")
+    ap.add_argument("--only-picked", action="store_true", help="test only the route the rider app keeps, per search")
     ap.add_argument("--out", help="also write every row and the summary to this file (keep it in local/)")
     ap.add_argument("--jobs-dir", default=str(Path(__file__).resolve().parent / "local" / "batches"),
                     help="where jobs are saved for the batch page (default local/batches)")
     a = ap.parse_args()
     versions = [v for v in a.versions.split(",") if v in proto.VERSIONS]
-    quotes, skipped = load(Path(a.file).read_text(errors="replace"))
+    quotes, skipped = load(Path(a.file).read_text(errors="replace"), a.distance_weight, a.only_picked)
     if a.limit:
         quotes = quotes[:a.limit]
     print(f"{len(quotes)} routes" + (f", {len(skipped)} skipped while reading" if skipped else "") + f", OSRM {a.osrm}")
     settings = {"spacing": a.spacing, "max_match": a.max_match, "end_margin": a.end_margin, "extra_share": a.extra_share / 100}
     job = Job(quotes, versions, a.osrm, settings, a.workers, a.out, a.jobs_dir, Path(a.file).name)
+    job.pick = {"distanceWeight": a.distance_weight, "onlyPicked": a.only_picked}
     while job.thread.is_alive():
         s = job.status()
         print(f"\r  {s['done']}/{s['total']} quotes, {s['seconds']} s", end="", flush=True)

@@ -17,6 +17,8 @@ Every selected version (match_guided.py) runs on the same quote; the page draws 
 differences.
 """
 import json
+import urllib.error
+import urllib.parse
 import os
 import shutil
 import subprocess
@@ -150,7 +152,9 @@ def batch_start(req):
     """Starts a batch over the uploaded export; it is saved to local/batches/<start time> when done."""
     if JOB["job"] and JOB["job"].state == "running":
         raise RuntimeError("a batch is already running: stop it first")
-    quotes, skipped = batch.load(req.get("text") or "")
+    weight = float(req["distanceWeight"]) if req.get("distanceWeight") not in (None, "") else batch.DEFAULT_DISTANCE_WEIGHT
+    only_picked = bool(req.get("onlyPicked"))
+    quotes, skipped = batch.load(req.get("text") or "", weight, only_picked)
     if not quotes:
         raise RuntimeError(f"no routes found in the file ({len(skipped)} rows without one)")
     limit = int(req.get("limit") or 0)
@@ -164,8 +168,137 @@ def batch_start(req):
                 "extra_share": float(req["extraShare"]) / 100 if req.get("extraShare") not in (None, "") else proto.DEFAULT_EXTRA_SHARE}
     job = batch.Job(quotes, versions, (req.get("osrm") or OSRM).strip(), settings,
                     int(req.get("workers") or 4), None, JOBS_DIR, req.get("name") or "")
+    job.pick = {"distanceWeight": weight, "onlyPicked": only_picked}
     JOB["job"] = job
     return {"id": job.id, "total": len(quotes), "skippedReading": len(skipped)}
+
+
+# ---------- restricted roads from the local OSM file (the one local OSRM was built from) ----------
+OSM_PBF = HERE.parent / "osrm-south-india" / "south-india.osm.pbf"
+RESTRICTED_PBF = LOCAL / "osm-restricted.osm.pbf"     # cut once from OSM_PBF; rebuilt when that file changes
+_RESTRICT_KEYS = ("access", "motor_vehicle", "motorcar", "vehicle")
+_RESTRICT_VALUES = ("private", "no", "customers", "delivery", "destination", "agricultural", "forestry", "permit")
+
+
+def _restricted_pbf():
+    if not RESTRICTED_PBF.exists() or RESTRICTED_PBF.stat().st_mtime < OSM_PBF.stat().st_mtime:
+        exprs = [f"w/{k}={','.join(_RESTRICT_VALUES)}" for k in _RESTRICT_KEYS] + [
+            "w/highway=construction", "w/construction", "w/motor_vehicle:conditional", "w/access:conditional",
+            "n/barrier=gate,lift_gate,bollard,block,chain,swing_gate,sliding_gate,kissing_gate"]
+        tmp = RESTRICTED_PBF.with_suffix(".tmp.pbf")
+        subprocess.run(["osmium", "tags-filter", str(OSM_PBF), *exprs, "-o", str(tmp), "--overwrite"],
+                       check=True, capture_output=True)
+        tmp.replace(RESTRICTED_PBF)
+    return RESTRICTED_PBF
+
+
+def restricted_get(req):
+    """Roads near the given lines that a car may not (or only conditionally) use, per the local OSM file: private /
+    no / destination access, under construction, time rules; and gates/bollards. Only within `near` m of the lines."""
+    lines = [l for l in req.get("lines") or [] if len(l) > 1]
+    near = float(req.get("near") or 25)
+    pts = [p for l in lines for p in l]
+    if not pts:
+        return {"ways": [], "nodes": []}
+    pad = near / 111000 * 1.5
+    bbox = f"{min(p[1] for p in pts) - pad},{min(p[0] for p in pts) - pad},{max(p[1] for p in pts) + pad},{max(p[0] for p in pts) + pad}"
+    src = _restricted_pbf()
+    cut = LOCAL / f"restricted-{os.getpid()}-{time.time_ns()}.osm.pbf"
+    try:
+        subprocess.run(["osmium", "extract", "-b", bbox, str(src), "-o", str(cut), "--overwrite"], check=True, capture_output=True)
+        out = subprocess.run(["osmium", "export", str(cut), "-f", "geojsonseq", "-o", "-", "--geometry-types=linestring,point",
+                              "--add-unique-id=type_id"],
+                             check=True, capture_output=True, text=True).stdout
+    finally:
+        cut.unlink(missing_ok=True)
+    # Google's points every 10 m, bucketed, so "within `near` m of the route" is a cheap exact check
+    cell = near / 111000
+    buckets = {}
+    for l in lines:
+        for p, _ in proto.samples([tuple(x) for x in l], 10, 0):
+            buckets.setdefault((int(p[0] / cell), int(p[1] / cell)), []).append(p)
+
+    def close(lat, lon, limit=near):
+        cx, cy = int(lat / cell), int(lon / cell)
+        return any(proto.meters_between((lat, lon), q) <= limit
+                   for a in (-1, 0, 1) for b in (-1, 0, 1) for q in buckets.get((cx + a, cy + b), ()))
+
+    def way_close(line):
+        """Google actually runs ALONG it (not just crosses or passes its end): over 30 m of it, or most of a short one."""
+        pts = proto.samples([tuple(x) for x in line], 5, 0)
+        on = sum(1 for p, _ in pts if close(*p, limit=12)) * 5
+        return on >= min(30, 0.6 * proto.cumulative([tuple(x) for x in line])[-1])
+    ways, nodes = [], []
+    for rec in out.split("\x1e"):
+        rec = rec.strip()
+        if not rec:
+            continue
+        f = json.loads(rec)
+        pr, g = f["properties"], f["geometry"]
+        if g["type"] == "Point":
+            lon, lat = g["coordinates"]
+            if pr.get("barrier") and close(lat, lon, 10):
+                nodes.append({"p": [lat, lon], "barrier": pr["barrier"], "id": f.get("id"),
+                              "access": next((f"{k}={pr[k]}" for k in _RESTRICT_KEYS if k in pr), "")})
+            continue
+        hw = pr.get("highway")
+        if not hw or hw in ("footway", "path", "steps", "pedestrian", "cycleway", "bridleway", "corridor", "platform"):
+            continue
+        line = [[c[1], c[0]] for c in g["coordinates"]]
+        if not way_close(line):
+            continue
+        rule = [f"{k}={pr[k]}" for k in _RESTRICT_KEYS if pr.get(k) in _RESTRICT_VALUES]
+        kind = ("construction" if hw == "construction" or "construction" in pr
+                else "conditional" if not rule and any(k.endswith(":conditional") for k in pr)
+                else "destination" if rule and all(r.split("=")[1] in ("destination", "customers", "delivery") for r in rule)
+                else "private" if rule else None)
+        if not kind:
+            continue
+        cond = [f"{k}={v}" for k, v in pr.items() if k.endswith(":conditional")]
+        ways.append({"line": line, "kind": kind, "id": f.get("id") or pr.get("@id"), "name": pr.get("name", ""),
+                     "length": round(proto.cumulative([tuple(x) for x in line])[-1]),
+                     "tags": ", ".join([f"highway={hw}"] + rule + cond + ([f"construction={pr['construction']}"] if "construction" in pr else []))})
+    return {"ways": ways, "nodes": nodes}
+
+
+def snap_get(req):
+    """Where /match places each of Google's points, with Disha's match-all settings (radius, one leg, tidy off).
+    The snapping itself comes from a call WITHOUT the one-leg rule, so it is shown even when that call fails."""
+    pts = [tuple(p) for p in req["points"]]
+    radius = float(req.get("radius") or 40)
+    path = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in pts)
+    base = {"gaps": "ignore", "tidy": "false", "radiuses": ";".join(f"{radius:.0f}" for _ in pts)}
+
+    def call(params):
+        url = f"{OSRM}/match/v1/driving/{path}?" + urllib.parse.urlencode({**base, **params})
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            return json.load(e)
+
+    one = call({"overview": "full", "geometries": "geojson", "waypoints": f"0;{len(pts) - 1}"})
+    free = call({"overview": "full", "geometries": "geojson"})
+    along = proto.cumulative(pts)
+    tps = []
+    for i, t in enumerate(free.get("tracepoints") or [None] * len(pts)):
+        tps.append({"i": i, "p": list(pts[i]), "along": round(along[i]),
+                    "snap": None if t is None else [t["location"][1], t["location"][0]],
+                    "dist": None if t is None else round(t["distance"]), "road": None if t is None else t.get("name") or "",
+                    "piece": None if t is None else t.get("matchings_index")})
+    def summary(b):
+        ms = b.get("matchings") or []
+        return {"code": b.get("code"), "message": b.get("message", ""), "pieces": len(ms),
+                "confidence": [round(m["confidence"], 3) for m in ms], "distance": [round(m["distance"]) for m in ms],
+                "lines": [[[c[1], c[0]] for c in m["geometry"]["coordinates"]] for m in ms]}
+    return {"radius": radius, "oneLeg": summary(one), "free": summary(free), "points": tps}
+
+
+def batch_import(req):
+    """A Disha Navigation Testing job's results (one or more saved JSON pages) as a job on this page."""
+    share = float(req["extraShare"]) / 100 if req.get("extraShare") not in (None, "") else proto.DEFAULT_EXTRA_SHARE
+    full = batch.import_disha(req.get("texts") or [], req.get("name") or "disha", JOBS_DIR, share)
+    return {"id": full["id"], "total": full["total"]}
 
 
 def job_running():
@@ -330,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        handlers = {"/run": run, "/batch/start": batch_start, "/batch/stop": lambda r: (JOB["job"] and JOB["job"].stop()) or {},
+        handlers = {"/run": run, "/batch/start": batch_start, "/batch/import": batch_import, "/api/snap": snap_get, "/api/restricted": restricted_get, "/batch/stop": lambda r: (JOB["job"] and JOB["job"].stop()) or {},
                     "/api/job": job_get, "/api/route": route_get, "/api/job/delete": job_delete}
         if self.path not in handlers:
             self.send_error(404)

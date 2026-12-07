@@ -21,6 +21,17 @@ Versions
               pick -> /route through all picks with their hints -> same length check.
             v2-1000 is "1 point per km" (0-1 km: 1, 1-2 km: 2, ...); v2-500 and v2-250 are denser;
             v2-all sends every eligible matched point.
+  full-<N>  v2's picking on the WHOLE route, not only where Google is > 50 m off the plain route: one /match of
+            the entire quote (calls of --max-match points) -> one eligible Google point per N m part, also where
+            OSRM already follows Google (catches parallel roads < 50 m apart: service road vs main road, flyover vs
+            the road below) -> a /match split keeps its pieces (skips only near the break, as v2-*p) -> same route
+            and length check. More points: larger requests and more chances of a bad snap.
+  match-<N> /match AS THE ROUTE, no guide points: the start, Google's points, the drop -> /match with one leg
+            (waypoints=first;last), so its answer is the driver's route as it stands (steps are possible too).
+            match-all sends Google's own vertices; match-100/200/400 Google's route resampled every N m.
+            More than --max-match points: consecutive calls sharing their end point, joined (Disha's main OSRM
+            takes 100 points). Any call answering NoMatch (Google uses a road OSRM can't drive, or a split) ->
+            PLAIN (match_failed); else the same length check.
   v3-<base> A first pass, then up to 2 CORRECTION PASSES with the same picking: the guided route is compared with
             the quote again; where it is still > 50 m off, new points are picked there by the same method as the
             first pass, measured against the guided route instead of the plain one (none within 100 m of a point
@@ -54,6 +65,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 # The backend's values (Route.hs and the kernel's RoadsClient.hs)
@@ -75,6 +87,7 @@ MAX_MATCH_POINTS = 99         # maxMatchPoints, the OSRM servers' --max-matching
 BREAK_GUARD_METERS = 100      # v2-*p: no guide point this close to where /match split a stretch
 LEAD_METERS = 200             # /match context before and after a stretch
 INSIDE_METERS = 0             # guide points at least this far inside a stretch (0: the whole stretch, ends included)
+MATCH_ROUTE_RADIUS_METERS = 25  # match-*: how far /match may move each point
 MAX_SNAP_METERS = 15          # a matched point moved further than this is not used
 OVERLAP_POINTS = 10           # overlap between /match calls when a stretch needs more than one
 VIA_CAP = 450                 # OSRM's default --max-viaroute-size is 500 coordinates
@@ -94,6 +107,11 @@ VERSIONS = {
     "v2-all": "Stretch /match, every eligible matched point",
     "v2-250p": "v2-250, but a stretch /match splits keeps its matched pieces (skips only near the break)",
     "v2-allp": "v2-all, but a stretch /match splits keeps its matched pieces (skips only near the break)",
+    "full-250": "Whole route /match, 1 Google point per 250 m part (where OSRM already matches too); keeps split pieces",
+    "match-all": "/match as the route: Google's own vertices, one leg",
+    "match-100": "/match as the route: Google resampled every 100 m",
+    "match-200": "/match as the route: Google resampled every 200 m",
+    "match-400": "/match as the route: Google resampled every 400 m",
     "v3-1": "v1 + up to 2 correction passes the v1 way, kept leg by leg",
     "v3-2": "v2-1000 + up to 2 correction passes the v2 way, kept leg by leg",
 }
@@ -184,6 +202,23 @@ def fmt(p):
     return f"{p[1]:.6f},{p[0]:.6f}"
 
 
+def polyline6(points):
+    """Coordinates for the URL as OSRM's polyline6(...), URL-encoded: about a third of "lon,lat;" text.
+    Integers are taken from fmt(), so OSRM gets exactly the coordinates a hint was made for."""
+    out, prev = [], (0, 0)
+    for p in points:
+        lon, lat = fmt(p).split(",")
+        cur = (int(lat.replace(".", "")), int(lon.replace(".", "")))
+        for v in (cur[0] - prev[0], cur[1] - prev[1]):
+            v = ~(v << 1) if v < 0 else v << 1
+            while v >= 0x20:
+                out.append(chr((0x20 | (v & 0x1f)) + 63))
+                v >>= 5
+            out.append(chr(v + 63))
+        prev = cur
+    return "polyline6(" + urllib.parse.quote("".join(out), safe="") + ")"
+
+
 def rounded(p):
     return (round(p[0], 6), round(p[1], 6))
 
@@ -264,7 +299,7 @@ class Osrm:
             q += "&radiuses=" + ";".join(["unlimited"] + [str(GUIDE_RADIUS_METERS)] * len(guides) + ["unlimited"])
             if any(g.get("hint") for g in guides):
                 q += "&hints=" + ";".join([""] + [g.get("hint") or "" for g in guides] + [""])
-        body = self.get("route", f"{self.base}/route/v1/driving/{';'.join(fmt(p) for p in stops)}?{q}", len(stops))
+        body = self.get("route", f"{self.base}/route/v1/driving/{polyline6(stops)}?{q}", len(stops))
         if body.get("code") != "Ok":
             return {"error": f"{body.get('code')}: {body.get('message', '')}"}
         r = body["routes"][0]
@@ -278,6 +313,17 @@ class Osrm:
                     line += pts[1:] if line and pts and pts[0] == line[-1] else pts
                 out["legs"].append({"distance": leg["distance"], "line": line})
         return out
+
+    def match_route(self, points):
+        """/match as a route: points in order, one leg (waypoints first;last), full line. Callers split long traces."""
+        q = (f"overview=full&geometries=polyline6&steps=false&gaps=ignore&waypoints=0;{len(points) - 1}"
+             "&radiuses=" + ";".join([str(MATCH_ROUTE_RADIUS_METERS)] * len(points)))
+        body = self.get("matchroute", f"{self.base}/match/v1/driving/{polyline6(points)}?{q}", len(points))
+        if body.get("code") != "Ok" or not body.get("matchings"):
+            return {"error": f"{body.get('code')}: {body.get('message', '')}"}
+        mt = body["matchings"][0]
+        return {"distance": mt["distance"], "duration": mt["duration"], "line": decode_polyline6(mt["geometry"]),
+                "confidence": mt.get("confidence")}
 
     def match(self, points):
         coords = ";".join(fmt(p) for p in points)
@@ -441,14 +487,18 @@ def match_stretch(osrm, points, max_match, log, label=""):
 
 
 def v2_guides(osrm, quoted, along, plain_line, part, spacing, max_match, log, margin=DEFAULT_V2_END_MARGIN,
-              keep_pieces=False):
+              keep_pieces=False, whole=False):
     """keep_pieces (v2-*p): a stretch /match splits into pieces is not dropped; its points are used, except within
-    BREAK_GUARD_METERS of a break (where /match lost the road)."""
-    runs = runs_of(divergent_points(quoted, plain_line, margin))
+    BREAK_GUARD_METERS of a break (where /match lost the road).
+    whole (full-*): one stretch for the whole quote (minus the end margin), whether or not it is off the plain route."""
     total = along[-1]
+    if whole:
+        extents = [(margin, total - margin)] if total > 2 * margin else []
+    else:
+        extents = [stretch_extent(run, quoted, along, plain_line, margin=margin)
+                   for run in runs_of(divergent_points(quoted, plain_line, margin))]
     guides = []
-    for run in runs:
-        s, e = stretch_extent(run, quoted, along, plain_line, margin=margin)
+    for s, e in extents:
         info = {"start": round(s), "end": round(e), "length": round(e - s), "picked": 0}
         log["stretches"].append(info)
         lo, hi = max(0.0, s - LEAD_METERS), min(total, e + LEAD_METERS)
@@ -657,6 +707,43 @@ def measure(quoted, line, margin=END_MARGIN_METERS):
     return {"remaining": remaining, "quoteOff": quote_off, "routeOff": route_off}
 
 
+# ---------- match-*: /match as the route ----------
+
+def match_trace(quoted, along, origin, destination, spacing):
+    """The start, Google's points (its own vertices, or one every `spacing` m), the drop; no repeats."""
+    inner = quoted[1:-1] if spacing is None else [point_at(quoted, along, m) for m in frange(0, along[-1], spacing)[1:-1]]
+    out = []
+    for p in [origin] + inner + [destination]:
+        p = rounded(p)
+        if not out or out[-1] != p:
+            out.append(p)
+    return out
+
+
+def match_route(osrm, trace, max_match, log):
+    """/match the trace in calls of <= max_match points, each starting where the last ended, joined into one route."""
+    calls, a = [], 0
+    while a < len(trace) - 1:
+        b = min(len(trace), a + max_match)
+        calls.append((a, b))
+        a = b - 1
+    distance = duration = 0.0
+    line, confidences = [], []
+    for k, (a, b) in enumerate(calls):
+        osrm.tag = f"match route, call {k + 1}/{len(calls)} ({b - a} points)"
+        part = osrm.match_route(trace[a:b])
+        if "error" in part:
+            log["problems"].append(f"/match call {k + 1}/{len(calls)}: {part['error'][:100]}")
+            return {"error": part["error"]}
+        distance += part["distance"]
+        duration += part["duration"]
+        line += part["line"][1:] if line and part["line"] and part["line"][0] == line[-1] else part["line"]
+        confidences.append(part["confidence"])
+    log["matchCalls"] = len(calls)
+    log["matchConfidence"] = min((c for c in confidences if c is not None), default=None)
+    return {"distance": distance, "duration": duration, "line": line}
+
+
 # ---------- one version ----------
 
 def run_version(version, base, quoted, origin, destination, quote_meters=None, bearing=None,
@@ -687,6 +774,17 @@ def run_version(version, base, quoted, origin, destination, quote_meters=None, b
     if "error" in plain:
         return finish("ERROR", plain["error"], None)
     log["plainDistance"], log["plainLine"] = plain["distance"], plain["line"]
+    if version.startswith("match-"):
+        name = version.split("-")[1]
+        trace = match_trace(quoted, along, origin, destination, None if name == "all" else float(name))
+        log["matchSent"] = trace
+        matched = match_route(osrm, trace, max_match, log)
+        if "error" in matched:
+            return finish("PLAIN", "match_failed", plain, None)
+        if matched["distance"] - quote > allowed:
+            log["problems"].append(f"{round(matched['distance'] - quote)} m longer than the quote (allowed {round(allowed)})")
+            return finish("PLAIN", "guided_too_long", plain, matched)
+        return finish("GUIDED", "follows_quote_by_match", matched, matched)
     if version.startswith("v3-"):
         base = "v1" if version == "v3-1" else "v2"
         guides, guided = v3_route(osrm, quoted, along, origin, destination, bearing, spacing, max_match, log, base, margin, extra_share)
@@ -706,10 +804,12 @@ def run_version(version, base, quoted, origin, destination, quote_meters=None, b
         guides = [g for g in v1_guides(osrm, quoted, along, plain["line"], log) if g]
     else:
         name = version.split("-")[1]
-        keep = name.endswith("p")
+        whole = version.startswith("full-")
+        keep = name.endswith("p") or whole
         name = name.rstrip("p")
         part = 0 if name == "all" else int(name)
-        guides = v2_guides(osrm, quoted, along, plain["line"], part, spacing, max_match, log, margin, keep_pieces=keep)
+        guides = v2_guides(osrm, quoted, along, plain["line"], part, spacing, max_match, log, margin, keep_pieces=keep,
+                            whole=whole)
     log["guides"] = guides
     if not log["stretches"]:
         return finish("PLAIN", "follows_quote", plain)

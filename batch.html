@@ -81,7 +81,13 @@
   .pct-bar { height: 10px; background: #eef1f5; border-radius: 5px; overflow: hidden; }
   .pct-bar div { height: 100%; border-radius: 5px; }
   .pct-val { text-align: right; font-variant-numeric: tabular-nums; }
-  .filters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+  .filters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+  .maptoggles { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 8px; }
+  .maptoggles label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .maptoggles input[type=checkbox] { width: auto; margin: 0; }
+  .maptoggles input[type=number] { width: 4.5em !important; padding: 1px 4px; margin-left: -8px; }
+  .quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+  .quick button { font-size: 12px; padding: 2px 10px; border-radius: 12px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
   .filters label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); }
   .filters select, .filters input { font: 12px system-ui; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
   .legend-line { margin-bottom: 6px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
@@ -116,11 +122,18 @@
   /* map overlays */
   .overlay { position: absolute; z-index: 1000; background: #ffffffee; border: 1px solid var(--line); border-radius: 10px;
              box-shadow: 0 4px 14px rgba(20,30,50,.14); padding: 8px 10px; }
-  #legend { top: 10px; right: 10px; max-height: calc(100% - 20px); overflow: auto; min-width: 210px; }
+  #legend { top: 10px; right: 10px; max-height: 55%; max-width: 46%; overflow: auto; min-width: 210px; }
+  #legend label { line-height: 1.25; }
+  /* minimise a map box to a small bar */
+  .mintoggle { position: sticky; top: 0; float: right; margin: -4px -4px 0 8px; border: 1px solid var(--line); background: #fff;
+               border-radius: 6px; font-size: 12px; padding: 1px 8px; cursor: pointer; z-index: 2; }
+  .overlay.min { padding: 4px 6px; min-width: 0; max-height: none; overflow: visible; }
+  .overlay.min > :not(.mintoggle) { display: none; }
+  .overlay.min .mintoggle { float: none; margin: 0; }
   #legend label { display: flex; align-items: center; gap: 6px; margin: 2px 0; font-size: 12px; }
   #legend label.sub { padding-left: 20px; color: var(--muted); }
   #legend .grp { border-top: 1px solid var(--line); margin-top: 5px; padding-top: 4px; }
-  #info { left: 10px; bottom: 10px; max-width: 520px; }
+  #info { left: 10px; bottom: 10px; max-width: 520px; max-height: 40%; overflow: auto; }
   #info table { font-size: 12px; }
   #hint { left: 50%; top: 10px; transform: translateX(-50%); font-size: 12px; color: var(--muted); }
   .pin { width: 26px; height: 26px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #fff;
@@ -150,11 +163,19 @@
     <div class="row"><span>Max /match points</span><input type="number" id="maxMatch" value="99"></div>
     <div class="row"><span>Start/end margin (m)</span><input type="number" id="endMargin" value="0" title="v2/v3 only; v1 always 200 (backend)"></div>
     <div class="row"><span>Length allowance (%)</span><input type="number" id="extraShare" value="5" title="a guided route is rejected if longer than Google's by more than max(50 m, this % of the trip); also the metres off still counted as correct. The backend uses 3 % today."></div>
+    <div class="row"><span>Distance weight</span><input type="number" id="distanceWeight" value="70" title="rider_config.distance_weightage for the city: decides which of Google's routes the rider app keeps (its fare and the navigation quote). 70 is the spec's default; check the real value."></div>
+    <label class="small" style="display:flex;gap:6px;align-items:center;margin:4px 0"><input type="checkbox" id="onlyPicked"> Only the route the rider app keeps (one per search)</label>
     <div class="row"><span>OSRM</span><input type="text" id="osrm" value="http://localhost:5002"></div>
     <button class="primary" id="start" style="margin-top:8px">Run job</button>
     <button id="stop" hidden style="width:100%;margin-top:4px">Stop</button>
     <div class="bar" id="bar" hidden><div></div></div>
     <div id="startmsg" class="small muted" style="margin-top:6px"></div>
+    <h3>Import a Disha job</h3>
+    <div class="muted small" style="margin:6px 0">Draws Disha's own routes (its OSRM, nothing re-run here), scored with the length allowance above.
+      Use the job's <b>Download CSV</b> in Disha (or the saved JSON of <code>/api/navsim/jobs/&lt;job&gt;/results</code>, which also has the guide points).</div>
+    <input type="file" id="dishaFiles" accept=".csv,.json" multiple>
+    <button id="importDisha" style="width:100%;margin-top:4px">Import</button>
+    <div id="importmsg" class="small muted" style="margin-top:6px"></div>
   </details>
 
   <h3>Jobs</h3>
@@ -180,10 +201,18 @@ const VERSIONS = [
   ['v2-all', 'v2 · every matched point', '#e377c2', true],
   ['v2-250p', 'v2-250p · v2-250, keeps split stretches', '#17becf', false],
   ['v2-allp', 'v2-allp · v2-all, keeps split stretches', '#bcbd22', false],
+  ['full-250', 'full-250 · whole route, 1 point per 250 m (matching parts too)', '#2b2d42', true],
+  ['match-all', 'match-all · /match as the route, Google\u2019s own points', '#6a3d9a', true],
+  ['match-100', 'match-100 · /match as the route, every 100 m', '#b15928', true],
+  ['match-200', 'match-200 · /match as the route, every 200 m', '#fb9a99', true],
+  ['match-400', 'match-400 · /match as the route, every 400 m', '#a6cee3', true],
   ['v3-1', 'v3-1 · v1 + correction passes', '#ff9896', false],
   ['v3-2', 'v3-2 · v2-1000 + correction passes', '#8c564b', false],
 ];
-const colour = Object.fromEntries(VERSIONS.map(v => [v[0], v[2]]));
+const colourKnown = Object.fromEntries(VERSIONS.map(v => [v[0], v[2]]));
+// logics this page doesn't run (imported from Disha: ny_guided, waypoints, match-600, ...) get a stable colour
+const extraColours = ['#e6550d', '#3182bd', '#31a354', '#756bb1', '#636363', '#de2d26', '#9ecae1', '#fdae6b'];
+const colour = new Proxy(colourKnown, {get: (t, k) => t[k] || extraColours[[...String(k)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % extraColours.length]});
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const n = x => x == null ? '—' : Math.round(x).toLocaleString();
@@ -206,7 +235,7 @@ const pinIcon = (c, l) => L.divIcon({className: '', iconSize: [26, 26], iconAnch
 
 // ---------- state ----------
 let job = null;            // the open job (summary + rows, no lines)
-let fVersion = 'any', fCorrect = 'wrong', fUsed = 'all', search = '';
+let fVersion = 'any', fCorrect = 'wrong', fUsed = 'all', fPicked = 'all', fReason = 'any', search = '';
 let tableScroll = 0;   // keeps the sideways position when the list redraws
 let openId = null, focus = null, layers = [], polling = null;
 
@@ -253,12 +282,23 @@ $('start').onclick = async () => {
   $('start').disabled = true;
   $('startmsg').textContent = 'Reading the file…';
   const d = await post('/batch/start', {text: await f.text(), name: f.name, versions, limit: $('limit').value, workers: $('workers').value,
-    spacing: $('spacing').value, maxMatch: $('maxMatch').value, endMargin: $('endMargin').value, extraShare: $('extraShare').value, osrm: $('osrm').value});
+    spacing: $('spacing').value, maxMatch: $('maxMatch').value, endMargin: $('endMargin').value, extraShare: $('extraShare').value, osrm: $('osrm').value,
+    distanceWeight: $('distanceWeight').value, onlyPicked: $('onlyPicked').checked});
   if (!d.ok) { $('startmsg').textContent = 'Failed: ' + d.error; $('start').disabled = false; return; }
   $('startmsg').textContent = `${d.total} routes` + (d.skippedReading ? ` · ${d.skippedReading} skipped while reading` : '');
   openJob(d.id);
 };
 $('stop').onclick = () => post('/batch/stop').then(tick);
+$('importDisha').onclick = async () => {
+  const files = [...$('dishaFiles').files];
+  if (!files.length) return $('importmsg').textContent = 'Choose the Disha CSV (or saved .json) first.';
+  $('importmsg').textContent = 'Importing…';
+  const d = await post('/batch/import', {texts: await Promise.all(files.map(f => f.text())),
+    name: files.map(f => f.name).join(', '), extraShare: $('extraShare').value});
+  if (!d.ok) return $('importmsg').textContent = 'Failed: ' + d.error;
+  $('importmsg').textContent = `${d.total} trips imported`;
+  openJob(d.id);
+};
 
 async function tick() {
   clearTimeout(polling);
@@ -285,8 +325,8 @@ const off = r => r && r.quoteOff != null ? r.quoteOff + r.routeOff : null;
 // what the driver ends up with: the guided route ("used"), or the plain route because of an issue
 const used = r => r.decision === 'GUIDED';
 const issue = r => ({guided_too_long: 'too long', guide_points_refused: 'OSRM refused points',
-  no_usable_guide_points: 'no usable points', follows_quote: 'not needed'}[r.reason] || r.reason);
-const usedText = r => used(r) ? `guided used · ${r.guides} pts` : `plain used · ${issue(r)}`;
+  no_usable_guide_points: 'no usable points', follows_quote: 'not needed', match_failed: '/match failed (NoMatch)'}[r.reason] || r.reason);
+const usedText = r => used(r) ? (r.reason === 'follows_quote_by_match' ? 'match route used' : `guided used · ${r.guides} pts`) : `plain used · ${issue(r)}`;
 const routeUsed = r => used(r) ? 'guided' : r.reason === 'follows_quote' ? 'notneeded' : 'issue';
 const built = r => r.guided != null ? r.guided : r.distance;      // the route the version built (refused one too)
 
@@ -294,25 +334,43 @@ function summaryHtml(s) {
   if (!s || !s.used) return '<div class="muted small">No routes finished yet.</div>';
   const vs = job.versions.filter(v => s.versions[v]);
   const best = Math.max(...vs.map(v => s.versions[v].correct ?? -1));
-  const bar = (label, c, pct, strong) => `<div class="pct">
+  const bar = (label, c, pct, strong, size) => `<div class="pct">
       <div class="pct-label">${c ? sw(c) : ''} ${label}</div>
       <div class="pct-bar"><div style="width:${pct ?? 0}%;background:${c || '#9aa4b2'}"></div></div>
-      <div class="pct-val ${strong ? 'best' : ''}">${pc(pct)}</div></div>`;
+      <div class="pct-val ${strong ? 'best' : ''}">${pc(pct)}</div></div>${size || ''}`;
+  // the largest /route request: Disha's proxy refuses URLs over 8 KB until its limit is raised
+  const size = b => b.maxUrlKb == null ? '' :
+    `<div class="small muted" style="margin:-2px 0 4px 0">largest request ${b.maxUrlKb} KB${b.over8kb ? ` · <b>${pc(b.over8kb)} of routes over 8 KB</b>` : ' · none over 8 KB'}</div>`;
   return bar('<span class="muted">no guide points (plain)</span>', null, s.plain.correct) +
-    vs.map(v => bar(`<b>${v}</b>`, colour[v], s.versions[v].correct, s.versions[v].correct === best)).join('') +
+    vs.map(v => bar(`<b>${v}</b>`, colour[v], s.versions[v].correct, s.versions[v].correct === best, size(s.versions[v]))).join('') +
     `<div class="small muted" style="margin-top:6px">Correct = the route the driver ends up with is within the length allowance
       of Google's distance (longer or shorter). Other roads of about the same length are fine.
       ${s.used} routes${s.skipped ? `, ${s.skipped} skipped` : ''}.</div>`;
 }
 
+// the chosen version's reasons (or every version's), with how many routes have each
+function reasonOptions() {
+  const vs = fVersion === 'any' ? job.versions : [fVersion];
+  const count = {};
+  (job.rows || []).filter(r => !r.skipped).forEach(r => {
+    const seen = new Set(vs.map(v => r.versions[v] && r.versions[v].reason).filter(Boolean));
+    seen.forEach(k => count[k] = (count[k] || 0) + 1);
+  });
+  if (fReason !== 'any' && !(fReason in count)) count[fReason] = 0;
+  return Object.entries(count).sort((a, b) => b[1] - a[1])
+    .map(([k, c]) => `<option value="${esc(k)}">${esc(k)} (${c})</option>`).join('');
+}
+
 function visibleRows() {
   const vs = fVersion === 'any' ? job.versions : [fVersion];
   let rows = (job.rows || []).filter(r => !r.skipped);
-  if (search) rows = rows.filter(r => String(r.id).toLowerCase().includes(search));
+  if (search) rows = rows.filter(r => String(r.id).toLowerCase().includes(search) || String(r.callId || '').toLowerCase().includes(search));
+  if (fPicked === 'picked') rows = rows.filter(r => r.picked);
   // a route is listed if one of the chosen versions matches both filters
   const match = (x, r) => x &&
     (fCorrect === 'all' || (fCorrect === 'correct') === ok(x, r.allowedOff)) &&
-    (fUsed === 'all' || fUsed === routeUsed(x));
+    (fUsed === 'all' || fUsed === routeUsed(x)) &&
+    (fReason === 'any' || x.reason === fReason);
   rows = rows.filter(r => vs.some(v => match(r.versions[v], r)));
   // routes where the versions disagree first, then the longest
   const right = r => job.versions.filter(v => ok(r.versions[v], r.allowedOff)).length;
@@ -334,7 +392,7 @@ function renderPanel() {
   const table = rows.length ? `<table id="routes"><thead><tr><th>route</th><th class="rt">Google m</th><th class="rt">plain m</th>
         ${vs.map(v => `<th class="rt">${sw(colour[v])} ${v}</th>`).join('')}</tr></thead><tbody>` +
     rows.slice(0, 600).map(r => `<tr data-id="${esc(r.id)}" class="${r.id === openId ? 'sel' : ''}">
-      <td data-f="" title="${esc(r.id)}"><div class="m">${esc(String(r.search || r.id).slice(0, 8))}</div>${r.of > 1 ? `<div class="tag">route ${r.route} of ${r.of}</div>` : ''}</td>
+      <td data-f="" title="${esc(r.callId ? `Disha call ${r.callId}\nsearch ${r.id}` : r.id)}"><div class="m">${esc(String(r.callId || r.search || r.id).slice(0, 8))}</div>${r.of > 1 ? `<div class="tag">route ${r.route} of ${r.of}${r.picked ? ' · <b>kept</b>' : ''}</div>` : ''}</td>
       <td class="rt"><div class="m">${n(r.quote)}</div></td>
       <td data-f="plain" class="rt ${ok(r.plain, r.allowedOff) ? 'good' : 'badc'}" title="plain OSRM route · ${esc(r.plain.why || 'correct')}"><div class="m">${n(r.plain.distance)}</div></td>
       ${vs.map(v => cell(r.versions[v], r, v)).join('')}</tr>`).join('') +
@@ -352,8 +410,9 @@ function renderPanel() {
       </div>
     </div>
     <div class="block">
-      <h3>Correct</h3>
+      <h3>Correct${j.pick && j.pick.onlyPicked ? ' · only the route the rider app keeps' : ' · every Google route'}</h3>
       ${summaryHtml(j.summary)}
+      ${j.summaryPicked && j.summaryPicked.used && !(j.pick && j.pick.onlyPicked) ? `<h3 style="margin-top:12px">Correct · only the route the rider app keeps (distance weight ${j.pick ? j.pick.distanceWeight : '?'})</h3>${summaryHtml(j.summaryPicked)}` : ''}
     </div>
     <div class="block">
       <h3>Routes <span class="count">${rows.length}</span></h3>
@@ -361,17 +420,35 @@ function renderPanel() {
         <label>Version<select id="fVersion"><option value="any">any</option>${vs.map(v => `<option value="${v}">${v}</option>`).join('')}</select></label>
         <label>Result<select id="fCorrect"><option value="all">all</option><option value="correct">correct</option><option value="wrong">wrong</option></select></label>
         <label>Route used<select id="fUsed"><option value="all">all</option><option value="guided">guided route used</option><option value="issue">plain used: an issue</option><option value="notneeded">plain used: not needed</option></select></label>
-        <label>Search<input type="search" id="fSearch" placeholder="id" value="${esc(search)}"></label>
+        <label>Reason<select id="fReason"><option value="any">any</option>${reasonOptions()}</select></label>
+        <label>Google route<select id="fPicked"><option value="all">all</option><option value="picked">kept by the rider app</option></select></label>
+        <label>Search<input type="search" id="fSearch" placeholder="id or Disha call id" value="${esc(search)}"></label>
       </div>
-      <div class="small muted legend-line"><span class="sq good"></span> correct <span class="sq badc"></span> wrong ·
-        numbers = length of the route each version built · click a row or a cell to draw it · <kbd>↑</kbd><kbd>↓</kbd> next</div>
+      <div class="quick"><span class="small muted">quick:</span>
+        <button id="qFailed" title="every route where this version was not used and the driver got plain, correct or not">all failures${fVersion === 'any' ? '' : ' of ' + esc(fVersion)}</button>
+        <button id="qWrong" title="routes the driver ends up with that are off Google's length">wrong routes</button>
+        <button id="qAll" title="clear the filters">everything</button></div>
+      <div class="small muted maptoggles">
+        <label><input type="checkbox" id="restrictOn"> private / restricted roads</label>
+        <label><input type="checkbox" id="snapOn"> /match points, radius</label><input id="snapRadius" type="number" value="40" min="5" max="200"> m</div>
       ${vs.length > 2 ? `<div class="scrollhint">${vs.length} versions · scroll sideways for all →</div>` : ''}
       <div class="tablewrap" id="tablewrap">${table}</div>
     </div>`;
-  $('fVersion').value = fVersion; $('fCorrect').value = fCorrect; $('fUsed').value = fUsed;
+  $('fVersion').value = fVersion; $('fCorrect').value = fCorrect; $('fUsed').value = fUsed; $('fPicked').value = fPicked;
   $('fVersion').onchange = e => { fVersion = e.target.value; renderPanel(); };
   $('fCorrect').onchange = e => { fCorrect = e.target.value; renderPanel(); };
   $('fUsed').onchange = e => { fUsed = e.target.value; renderPanel(); };
+  $('fPicked').onchange = e => { fPicked = e.target.value; renderPanel(); };
+  $('fReason').value = fReason;
+  $('fReason').onchange = e => { fReason = e.target.value; renderPanel(); };
+  $('qFailed').onclick = () => { fCorrect = 'all'; fUsed = 'issue'; fReason = 'any'; renderPanel(); };
+  $('qWrong').onclick = () => { fCorrect = 'wrong'; fUsed = 'all'; fReason = 'any'; renderPanel(); };
+  $('qAll').onclick = () => { fCorrect = 'all'; fUsed = 'all'; fReason = 'any'; renderPanel(); };
+  $('restrictOn').checked = localStorage.restrictOn !== '0';
+  $('restrictOn').onchange = e => { localStorage.restrictOn = e.target.checked ? '1' : '0'; if (openId) openRoute(openId, focus); };
+  $('snapOn').checked = localStorage.snapOn === '1'; $('snapRadius').value = localStorage.snapRadius || 40;
+  $('snapOn').onchange = e => { localStorage.snapOn = e.target.checked ? '1' : '0'; if (openId) openRoute(openId, focus); };
+  $('snapRadius').onchange = e => { localStorage.snapRadius = e.target.value; if (openId && $('snapOn').checked) openRoute(openId, focus); };
   $('fSearch').oninput = e => { search = e.target.value.trim().toLowerCase(); const p = e.target.selectionStart; renderPanel(); $('fSearch').focus(); $('fSearch').setSelectionRange(p, p); };
   const tw = $('tablewrap');
   if (tw) {
@@ -406,9 +483,86 @@ async function openRoute(id, f) {
   markFocus();
   const d = await post('/api/route', {job: job.id, id});
   if (!d.ok) { $('info').hidden = false; $('info').innerHTML = `<div class="warn">${esc(d.error)}</div>`; return; }
+  if (localStorage.snapOn === '1' && d.route.geo && (d.route.geo.quoted || []).length > 1) {
+    const s = await post('/api/snap', {points: d.route.geo.quoted, radius: +(localStorage.snapRadius || 40)});
+    if (openId !== id) return;
+    d.route.snap = s.ok ? s : {error: s.error};
+  }
+  if (localStorage.restrictOn !== '0' && d.route.geo && (d.route.geo.quoted || []).length > 1) {
+    const g = d.route.geo;
+    const x = await post('/api/restricted', {lines: [g.quoted], near: 25});
+    if (openId !== id) return;
+    d.route.restricted = x.ok ? x : {error: x.error};
+  }
   draw(d.route);
   const tr = document.querySelector(`#routes tr[data-id="${CSS.escape(id)}"]`);
   if (tr) tr.scrollIntoView({block: 'nearest'});
+}
+
+// /match's view of Google's points: a tick from each point to where it was placed (green ≤ 15 m, orange ≤ radius,
+// red beyond), a red ring where it could not be placed, and the matched line(s) of the one-leg call
+function drawSnap(sn, add) {
+  if (sn.error) return add('snap', `<span class="warn">/match snapping failed: ${esc(sn.error)}</span>`, L.layerGroup(), false);
+  const o = sn.oneLeg, f = sn.free, pts = sn.points;
+  const col = p => p.snap == null ? '#d62728' : p.dist <= 15 ? '#2ca02c' : p.dist <= sn.radius ? '#ff7f0e' : '#d62728';
+  const tip = p => `Google point ${p.i} · ${n(p.along)} m along · ` + (p.snap == null ? '<b>not placed</b>'
+    : `placed ${p.dist} m away${p.road ? ' on ' + esc(p.road) : ''}${f.pieces > 1 ? ` · piece ${p.piece + 1}` : ''}`);
+  const marks = pts.map(p => p.snap == null
+    ? L.circleMarker(p.p, {radius: 6, color: '#d62728', weight: 3, fill: false}).bindTooltip(tip(p))
+    : L.layerGroup([L.polyline([p.p, p.snap], {color: col(p), weight: 2}),
+        L.circleMarker(p.snap, {radius: 3, color: col(p), weight: 1, fillOpacity: 1}).bindTooltip(tip(p))]));
+  const bad = pts.filter(p => p.snap == null).length, far = pts.filter(p => p.snap != null && p.dist > 15).length;
+  const head = o.code === 'Ok'
+    ? `one-leg /match: confidence <b>${o.confidence.join(', ')}</b> · ${n(o.distance[0])} m${o.pieces > 1 ? ` · ${o.pieces} pieces` : ''}`
+    : `one-leg /match <b>failed</b>: ${esc(o.message || o.code)}`;
+  add('snap', `<b>/match</b> (radius ${sn.radius} m) ${head}<br><span class="small">${pts.length} points: ${bad} not placed (red ring) ·
+    ${far} placed over 15 m away · ${f.pieces > 1 ? `without the one-leg rule it splits into ${f.pieces} pieces` : 'no split'}</span>`,
+    L.layerGroup(marks), true);
+  if (o.code === 'Ok')
+    add('snap', `${sw('#17becf')} matched route (one leg)`, L.layerGroup(o.lines.map(l => L.polyline(l, {color: '#17becf', weight: 4, opacity: .9}))), true);
+}
+
+// roads a car may not use per OSM (the local map file OSRM was built from), only where Google's route runs (25 m)
+const RESTRICT = {private: ['#e7298a', 'private / no access'], destination: ['#c994c7', 'destination / customers only'],
+  construction: ['#ff7f00', 'under construction'], conditional: ['#a6761d', 'time / conditional rule']};
+function drawRestricted(x, add) {
+  if (x.error) return add('osm', `<span class="warn">restricted roads: ${esc(x.error)}</span>`, L.layerGroup(), false);
+  const byKind = {};
+  x.ways.forEach(w => (byKind[w.kind] = byKind[w.kind] || []).push(w));
+  const osmLink = id => { const m = /^([nw])(\d+)$/.exec(String(id || '')); return m ? `https://www.openstreetmap.org/${m[1] === 'w' ? 'way' : 'node'}/${m[2]}` : null; };
+  const info = (w, c) => `<b style="color:${c}">${esc(w.name || '(no name)')}</b> · ${n(w.length)} m<br>${esc(w.tags)}` +
+    (osmLink(w.id) ? `<br><a href="${osmLink(w.id)}" target="_blank">open ${esc(w.id)} on openstreetmap.org</a>` : '');
+  Object.entries(RESTRICT).forEach(([k, [c, label]]) => {
+    const ws = byKind[k] || [];
+    if (!ws.length) return;
+    add('osm', `${sw(c)} OSM: ${label} (${ws.length})`, L.layerGroup(ws.flatMap(w => {
+      const line = L.polyline(w.line, {color: c, weight: 3, opacity: .8, dashArray: k === 'construction' ? '6 5' : '2 4', lineCap: 'butt'})
+        .bindTooltip(info(w, c)).bindPopup(info(w, c));
+      if (w.length >= 60) return [line];
+      // a short piece is invisible as a line: a small dot in its colour, details on hover / click
+      const mid = w.line[Math.floor(w.line.length / 2)];
+      const dot = L.circleMarker(mid, {radius: 4, color: '#fff', weight: 1.5, fillColor: c, fillOpacity: 1})
+        .bindTooltip(info(w, c)).bindPopup(info(w, c));
+      return [line, dot];
+    })), true);
+  });
+  if (x.nodes.length)
+    add('osm', `<span style="color:#e7298a">■</span> OSM: gates / bollards (${x.nodes.length})`, L.layerGroup(x.nodes.map(nd =>
+      L.circleMarker(nd.p, {radius: 4, color: '#000', weight: 1.5, fillColor: '#e7298a', fillOpacity: 1})
+        .bindTooltip(`barrier=${esc(nd.barrier)}${nd.access ? ' · ' + esc(nd.access) : ''}`)
+        .bindPopup(`barrier=${esc(nd.barrier)}${nd.access ? ' · ' + esc(nd.access) : ''}` + (osmLink(nd.id) ? `<br><a href="${osmLink(nd.id)}" target="_blank">open ${esc(nd.id)} on openstreetmap.org</a>` : '')))), true);
+  if (!x.ways.length && !x.nodes.length) add('osm', `<span class="small muted">OSM: no private / restricted roads near this route</span>`, L.layerGroup(), false);
+}
+
+// a [–] button on a map box: shrinks it to a small "▸ name" bar; remembered per box
+function minimisable(el, key, name) {
+  const b = document.createElement('button');
+  b.className = 'mintoggle';
+  const set = () => { const m = localStorage['min_' + key] === '1'; el.classList.toggle('min', m);
+    b.textContent = m ? `▸ ${name}` : '– hide'; b.title = m ? `show the ${name.toLowerCase()}` : `minimise the ${name.toLowerCase()}`; };
+  b.onclick = e => { e.stopPropagation(); localStorage['min_' + key] = localStorage['min_' + key] === '1' ? '0' : '1'; set(); };
+  el.prepend(b);
+  set();
 }
 
 function draw(r) {
@@ -457,6 +611,8 @@ function draw(r) {
     if (gv.guides.length)
       add(v, `${sw(c)} ${v} guide points (${gv.guides.length})`, pts, focus === v || (!used(rv) && show(v) && focus != null));
   });
+  if (r.restricted) drawRestricted(r.restricted, add);
+  if (r.snap) drawSnap(r.snap, add);
   // legend with toggles; a group's tick switches its items
   const groups = [...new Set(layers.map(l => l.group))];
   $('legend').innerHTML = `<div class="small muted" style="margin-bottom:4px">${focus ? `showing <b>${esc(focus)}</b> · <a href="#" id="showall">show all</a>` : 'all versions'}</div>` +
@@ -474,11 +630,14 @@ function draw(r) {
   });
   if ($('showall')) $('showall').onclick = e => { e.preventDefault(); focus = null; markFocus(); draw(r); };
   apply();
+  minimisable($('legend'), 'legend', 'Layers');
   $('legend').hidden = false;
   map.fitBounds(L.polyline([...g.quoted, ...(g.plain || [])]).getBounds(), {padding: [50, 50]});
 
   // what happened, per version
-  $('info').innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px"><b>${esc(r.id)}</b><span class="small muted">${(r.quote / 1000).toFixed(1)} km · allowed off ${n(r.allowedOff)} m</span></div>
+  $('info').innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px"><span>${r.callId
+      ? `<b>${esc(r.callId.slice(0, 8))}</b> <span class="small muted">Disha call ${esc(r.callId)}<br>search ${esc(r.id)}</span>`
+      : `<b>${esc(r.id)}</b>`}</span><span class="small muted">${(r.quote / 1000).toFixed(1)} km · allowed off ${n(r.allowedOff)} m</span></div>
     <table><tr><th></th><th>route used</th><th title="the route the version built (the refused one too)">built m</th><th title="what the driver ends up with">driver gets m</th><th>pts</th><th>ms</th></tr>
       <tr><td>${sw('#2ca02c')} plain</td><td class="${ok(r.plain, r.allowedOff) ? 'good' : ''}" style="text-align:left">no guide points</td><td>${n(r.plain.distance)}</td><td>${n(r.plain.distance)}</td><td>—</td><td>—</td></tr>
       ${job.versions.filter(v => r.versions[v]).map(v => { const x = r.versions[v]; return `<tr><td>${sw(colour[v])} ${v}</td>
@@ -488,6 +647,7 @@ function draw(r) {
           (+${n(x.guided - r.quote)}, max +${n(x.allowed)}), off ${n(x.refusedOff.quoteOff + x.refusedOff.routeOff)} m` +
           (x.refusedOff.from != null ? `, leaves Google from ${n(x.refusedOff.from)} to ${n(x.refusedOff.to)} m of ${n(x.refusedOff.length)}` : ', follows Google all the way') + `</td></tr>` : ''); }).join('')}
     </table>`;
+  minimisable($('info'), 'info', 'Route details');
   $('info').hidden = false;
 }
 

@@ -94,12 +94,17 @@ more than max(50 m, 3 %); the driver then gets the plain route.
 | `v2-1000` | /match over the whole stretch (Google's points filled every 20 m); in each part of ≤1000 m, the usable Google point furthest from the plain route. |
 | `v2-500`, `v2-250` | Same, parts of ≤500 m / ≤250 m. |
 | `v2-all` | Every usable Google point in the stretch (at most 450). |
+| `full-250` | v2-250's picking on the **whole route**, not only the stretches: one /match of the entire trip, one usable Google point per ≤250 m part, also where OSRM already follows Google. Catches parallel roads under 50 m apart (service road vs main road, flyover vs the road below). A /match split keeps its pieces (no point within 100 m of the break). More points: bigger requests (see "largest request" on the page) and more chances of a bad snap. |
+| `match-all` | **/match as the route, no guide points:** the start, every vertex of Google's polyline, the drop → `/match` with one leg (`waypoints=first;last`); its answer is the driver's route. Over `Max /match points` (99): consecutive calls sharing their end point, joined (Disha's main OSRM takes 100). Any `NoMatch` (a road OSRM can't drive, a split, an unmatchable end) → plain (`match_failed`); then the same length check. No hints, so requests stay small. |
+| `match-100`, `match-200`, `match-400` | Same, from Google's route resampled every 100 / 200 / 400 m: fewer points and cheaper, but OSRM routes freely between them. |
 | `v3-1` | `v1`, then up to 2 **correction passes** picked the v1 way (furthest point of each stretch still off, /match window). |
 | `v3-2` | `v2-1000`, then up to 2 **correction passes** picked the v2 way (stretch /match, 1 Google point per km part). |
 
 In both v3 versions, a correction pass looks only where the guided route is still >50 m off Google, measured against that guided route. New points are kept **leg by leg**: a leg keeps its new points only if it gets ≥20 m closer to Google and not too long; otherwise they're dropped and the leg stays as it was.
 
 **Start and end:** v1 (like the backend) looks for no stretch within 200 m of the trip's start or end. v2/v3 use the **whole trip** by default (`--end-margin 0`, page: Settings → Start/end margin), because a wrong side near pickup or drop is a real error. `--end-margin 200` restores the backend's rule.
+
+/route requests send their coordinates as `polyline6(…)` (about a third of the size of plain text); hints, one of 112 characters per guide point, are most of a long request.
 
 A Google point is **usable** if /match placed it within 15 m with no doubt, anywhere in the stretch (its ends included).
 Picks are at least min(200 m, part ÷ 2) apart. A part with no usable point gets none.
