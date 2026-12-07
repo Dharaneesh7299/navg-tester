@@ -61,7 +61,9 @@ DIVERGENCE_METERS = 50        # divergenceMeters
 END_MARGIN_METERS = 200       # guideEndMarginMeters (along the quote); v1 always uses it
 DEFAULT_V2_END_MARGIN = 0     # v2/v3: the whole quote, start and end included (--end-margin to change)
 MAX_GUIDE_POINTS = 25         # maxGuidePoints (v1)
-EXTRA_METERS, EXTRA_SHARE = 50, 0.03  # addsDetour
+EXTRA_METERS = 50             # addsDetour: the guided route may be this much longer than the quote, or
+DEFAULT_EXTRA_SHARE = 0.05    # this share of it, whichever is more. The backend uses 3 % today (Route.hs addsDetour);
+                              # the test uses 5 % (the user's rule, 2026-12-04): --extra-share / page setting
 GUIDE_RADIUS_METERS = 30      # guidePointSnapRadiusMeters
 BEARING_TOLERANCE = 45        # bearingToleranceDegrees
 WINDOW_METERS = 200           # matchWindowMeters (v1)
@@ -70,8 +72,9 @@ MATCH_RADIUS_METERS = 20      # matchRadiusMeters
 MAX_MATCH_POINTS = 99         # maxMatchPoints, the OSRM servers' --max-matching-size
 
 # v2 only
+BREAK_GUARD_METERS = 100      # v2-*p: no guide point this close to where /match split a stretch
 LEAD_METERS = 200             # /match context before and after a stretch
-INSIDE_METERS = 50            # guide points at least this far inside a stretch
+INSIDE_METERS = 0             # guide points at least this far inside a stretch (0: the whole stretch, ends included)
 MAX_SNAP_METERS = 15          # a matched point moved further than this is not used
 OVERLAP_POINTS = 10           # overlap between /match calls when a stretch needs more than one
 VIA_CAP = 450                 # OSRM's default --max-viaroute-size is 500 coordinates
@@ -89,6 +92,8 @@ VERSIONS = {
     "v2-500": "Stretch /match, 1 point per 500 m part",
     "v2-250": "Stretch /match, 1 point per 250 m part",
     "v2-all": "Stretch /match, every eligible matched point",
+    "v2-250p": "v2-250, but a stretch /match splits keeps its matched pieces (skips only near the break)",
+    "v2-allp": "v2-all, but a stretch /match splits keeps its matched pieces (skips only near the break)",
     "v3-1": "v1 + up to 2 correction passes the v1 way, kept leg by leg",
     "v3-2": "v2-1000 + up to 2 correction passes the v2 way, kept leg by leg",
 }
@@ -435,7 +440,10 @@ def match_stretch(osrm, points, max_match, log, label=""):
     return result, len(chunks)
 
 
-def v2_guides(osrm, quoted, along, plain_line, part, spacing, max_match, log, margin=DEFAULT_V2_END_MARGIN):
+def v2_guides(osrm, quoted, along, plain_line, part, spacing, max_match, log, margin=DEFAULT_V2_END_MARGIN,
+              keep_pieces=False):
+    """keep_pieces (v2-*p): a stretch /match splits into pieces is not dropped; its points are used, except within
+    BREAK_GUARD_METERS of a break (where /match lost the road)."""
     runs = runs_of(divergent_points(quoted, plain_line, margin))
     total = along[-1]
     guides = []
@@ -476,9 +484,21 @@ def v2_guides(osrm, quoted, along, plain_line, part, spacing, max_match, log, ma
         if not pieces:
             info["dropped"] = "nothing matched"
             continue
-        if split > 1:
+        breaks = []
+        if split > 1 and not keep_pieces:
             info["dropped"] = f"/match split it into {split} pieces (OSM disagrees with the quote here)"
             continue
+        if split > 1:
+            # where the piece changes (or a point is unmatched) inside one /match call: points near it are skipped
+            prev = None
+            for i in core:
+                cur = matched[i][1]
+                # (call, piece): a new call is not a break, a new piece within the same call is
+                if prev is not None and (cur is None or (cur[0] == prev[0] and cur[1] != prev[1])):
+                    breaks.append(positions[i])
+                if cur is not None:
+                    prev = cur
+            info["breaks"] = [round(b) for b in breaks]
         inside = INSIDE_METERS if e - s > 2 * INSIDE_METERS else 0
         eligible = []
         for i in core:
@@ -487,6 +507,8 @@ def v2_guides(osrm, quoted, along, plain_line, part, spacing, max_match, log, ma
             if not is_google[i] or tp is None or not (s + inside <= m <= e - inside):
                 continue
             if tp["distance"] > MAX_SNAP_METERS or tp.get("alternatives_count", 0) > 0:
+                continue
+            if any(abs(m - b) < BREAK_GUARD_METERS for b in breaks):
                 continue
             eligible.append({"point": points[i], "hint": tp["hint"], "road": tp["name"], "along": round(m),
                              "snap": round(tp["distance"], 1), "doubt": tp.get("alternatives_count", 0),
@@ -537,7 +559,8 @@ def frange(a, b, step):
     return out + [b]
 
 
-def v3_route(osrm, quoted, along, origin, destination, bearing, spacing, max_match, log, base, margin=DEFAULT_V2_END_MARGIN):
+def v3_route(osrm, quoted, along, origin, destination, bearing, spacing, max_match, log, base, margin=DEFAULT_V2_END_MARGIN,
+             extra_share=DEFAULT_EXTRA_SHARE):
     """A first pass picked the `base` way ("v1" or "v2": v2-1000), then correction passes picked the same way.
     Returns (guides, route or error dict)."""
     total = along[-1]
@@ -596,7 +619,7 @@ def v3_route(osrm, quoted, along, origin, destination, bearing, spacing, max_mat
             dist = sum(leg["distance"] for leg in parts)
             old_off, new_off = span_off(quoted, along, a, b, old_leg["line"]), span_off(quoted, along, a, b, line)
             piece = b - a
-            short_enough = dist <= old_leg["distance"] or dist - piece <= max(EXTRA_METERS, EXTRA_SHARE * piece)
+            short_enough = dist <= old_leg["distance"] or dist - piece <= max(EXTRA_METERS, extra_share * piece)
             entry = {"from": round(a), "to": round(b), "points": len(inside), "offBefore": old_off, "offAfter": new_off,
                      "metresBefore": round(old_leg["distance"]), "metresAfter": round(dist)}
             if new_off <= old_off - LEG_BETTER_METERS and short_enough:
@@ -637,14 +660,15 @@ def measure(quoted, line, margin=END_MARGIN_METERS):
 # ---------- one version ----------
 
 def run_version(version, base, quoted, origin, destination, quote_meters=None, bearing=None,
-                spacing=20.0, max_match=MAX_MATCH_POINTS, end_margin=DEFAULT_V2_END_MARGIN):
+                spacing=20.0, max_match=MAX_MATCH_POINTS, end_margin=DEFAULT_V2_END_MARGIN, extra_share=DEFAULT_EXTRA_SHARE):
     """end_margin: metres at the start and end of the quote where v2/v3 look for no stretch (v1 always 200).
-    Every version is measured with the same end_margin, so the numbers compare."""
+    Every version is measured with the same end_margin, so the numbers compare.
+    extra_share: the guided route is refused if longer than the quote by more than max(50 m, extra_share x quote)."""
     started = time.time()
     osrm = Osrm(base)
     along = cumulative(quoted)
     quote = quote_meters or along[-1]
-    allowed = max(EXTRA_METERS, EXTRA_SHARE * quote)
+    allowed = max(EXTRA_METERS, extra_share * quote)
     margin = END_MARGIN_METERS if version == "v1" else end_margin
     log = {"version": version, "label": VERSIONS[version], "quote": quote, "allowedExtra": allowed, "endMargin": margin,
            "stretches": [], "matchSent": [], "matched": [], "problems": [], "guides": []}
@@ -665,7 +689,7 @@ def run_version(version, base, quoted, origin, destination, quote_meters=None, b
     log["plainDistance"], log["plainLine"] = plain["distance"], plain["line"]
     if version.startswith("v3-"):
         base = "v1" if version == "v3-1" else "v2"
-        guides, guided = v3_route(osrm, quoted, along, origin, destination, bearing, spacing, max_match, log, base, margin)
+        guides, guided = v3_route(osrm, quoted, along, origin, destination, bearing, spacing, max_match, log, base, margin, extra_share)
         log["guides"] = guides
         if not log["stretches"]:
             return finish("PLAIN", "follows_quote", plain)
@@ -681,8 +705,11 @@ def run_version(version, base, quoted, origin, destination, quote_meters=None, b
     if version == "v1":
         guides = [g for g in v1_guides(osrm, quoted, along, plain["line"], log) if g]
     else:
-        part = 0 if version == "v2-all" else int(version.split("-")[1])
-        guides = v2_guides(osrm, quoted, along, plain["line"], part, spacing, max_match, log, margin)
+        name = version.split("-")[1]
+        keep = name.endswith("p")
+        name = name.rstrip("p")
+        part = 0 if name == "all" else int(name)
+        guides = v2_guides(osrm, quoted, along, plain["line"], part, spacing, max_match, log, margin, keep_pieces=keep)
     log["guides"] = guides
     if not log["stretches"]:
         return finish("PLAIN", "follows_quote", plain)
@@ -700,9 +727,9 @@ def run_version(version, base, quoted, origin, destination, quote_meters=None, b
 
 
 def run_all(versions, base, quoted, origin=None, destination=None, quote_meters=None, bearing=None,
-            spacing=20.0, max_match=MAX_MATCH_POINTS, end_margin=DEFAULT_V2_END_MARGIN):
+            spacing=20.0, max_match=MAX_MATCH_POINTS, end_margin=DEFAULT_V2_END_MARGIN, extra_share=DEFAULT_EXTRA_SHARE):
     origin, destination = origin or quoted[0], destination or quoted[-1]
-    return [run_version(v, base, quoted, origin, destination, quote_meters, bearing, spacing, max_match, end_margin)
+    return [run_version(v, base, quoted, origin, destination, quote_meters, bearing, spacing, max_match, end_margin, extra_share)
             for v in versions]
 
 
@@ -745,6 +772,8 @@ def main():
     ap.add_argument("--distance", type=float, help="the quote's own length in metres (Google's distance)")
     ap.add_argument("--json", help="write the full results here")
     ap.add_argument("--calls", action="store_true", help="list every OSRM call with its time")
+    ap.add_argument("--extra-share", type=float, default=DEFAULT_EXTRA_SHARE * 100,
+                    help="%% the guided route may be longer than the quote (or 50 m, whichever is more); default 5")
     ap.add_argument("--end-margin", type=float, default=DEFAULT_V2_END_MARGIN,
                     help="metres at the start and end with no stretch, for v2/v3 (v1 always 200); default 0 = whole quote")
     a = ap.parse_args()
@@ -753,7 +782,7 @@ def main():
     unknown = [v for v in versions if v not in VERSIONS]
     if unknown:
         sys.exit(f"unknown version(s) {unknown}; known: {', '.join(VERSIONS)}")
-    results = run_all(versions, a.osrm, quoted, quote_meters=a.distance or distance, bearing=a.bearing, end_margin=a.end_margin,
+    results = run_all(versions, a.osrm, quoted, quote_meters=a.distance or distance, bearing=a.bearing, end_margin=a.end_margin, extra_share=a.extra_share / 100,
                       spacing=a.spacing, max_match=a.max_match)
     print(f"quote: {len(quoted)} points, {round(a.distance or distance or cumulative(quoted)[-1])} m; "
           f"plain: {round(results[0].get('plainDistance') or 0)} m; allowed over quote: {round(results[0]['allowedExtra'])} m\n")

@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guided route · Batch</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --ink: #1d2430; --muted: #5b6575; --line: #dde2ea; --bg: #f4f6f9; --card: #fff;
+          --google: #ff7f0e; --plain: #2ca02c; --ok: #e5f5ec; --okink: #0d6b35; --bad: #fbeaea; --badink: #a32020; --sel: #eaf0ff; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font: 13px/1.45 system-ui, -apple-system, sans-serif; color: var(--ink); background: var(--bg); }
+  body { display: grid; grid-template-columns: 320px 1fr 560px; grid-template-rows: 44px 1fr; height: 100vh; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 0 14px; background: var(--ink); color: #fff; }
+  header b { font-size: 14px; }
+  header a { color: #c9d3e3; text-decoration: none; margin-left: auto; }
+  header a:hover { color: #fff; }
+  aside, section { overflow: auto; padding: 12px; }
+  aside { border-right: 1px solid var(--line); background: var(--bg); }
+  section { border-left: 1px solid var(--line); background: var(--card); }
+  #mapwrap { position: relative; }
+  #map { position: absolute; inset: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+  h2 { font-size: 13px; margin: 0 0 8px; }
+  h3 { font-size: 12px; margin: 12px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .muted { color: var(--muted); }
+  .small { font-size: 11px; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 5px 0; }
+  .row > span { flex: none; width: 128px; color: var(--muted); }
+  input[type=number], input[type=text], input[type=search] { flex: 1; min-width: 0; font: 12px ui-monospace, Menlo, monospace;
+         border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  input[type=file] { width: 100%; font-size: 12px; }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 5px 9px; cursor: pointer; }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; width: 100%; padding: 7px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .versions label { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+  .sw { display: inline-block; width: 14px; height: 4px; border-radius: 2px; vertical-align: middle; }
+  .bar { height: 6px; background: #e8ecf2; border-radius: 3px; overflow: hidden; margin-top: 8px; }
+  .bar div { height: 100%; background: var(--ink); width: 0; transition: width .4s; }
+  .job { cursor: pointer; padding: 8px 10px; }
+  .job:hover { border-color: #b8c3d4; }
+  .job.open { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; }
+  .job .top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .job .del { border: 0; padding: 0 4px; color: var(--muted); background: none; }
+  .job .del:hover { color: var(--badink); }
+  .badge { display: inline-block; padding: 0 6px; border-radius: 4px; font-weight: 600; font-size: 11px; }
+  .badge.ok { background: var(--ok); color: var(--okink); }
+  .badge.bad { background: var(--bad); color: var(--badink); }
+  .badge.run { background: #fff4d6; color: #7a5600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .chip { font-size: 11px; border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; display: inline-flex; align-items: center; gap: 4px; }
+  .tabs { display: flex; gap: 4px; margin: 8px 0; }
+  .tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }
+  th, td { padding: 3px 5px; border-bottom: 1px solid #edf0f4; text-align: right; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--card); }
+  th:first-child, td:first-child { text-align: left; }
+  td.good { background: var(--ok); }
+  td.best { font-weight: 700; color: var(--okink); }
+  #routes tr { cursor: pointer; }
+  #routes tr:hover td { background: #f6f8fb; }
+  #routes tr:hover td.good { background: #d8efe2; }
+  #routes tr.sel td { background: var(--sel); }
+  #routes tr.sel td.good { background: #d3eadc; }
+  #routes td .why { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  #routes td.focus { outline: 2px solid var(--ink); outline-offset: -2px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0; }
+  .filters label { display: flex; gap: 4px; align-items: center; }
+  .empty { color: var(--muted); text-align: center; padding: 40px 10px; }
+  .warn { background: #fff6e0; border: 1px solid #f0d48a; border-radius: 6px; padding: 6px 8px; color: #6b4e00; margin: 6px 0; }
+  /* right panel */
+  section { padding: 0; }
+  .block { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .block h3 { margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+  .title-row { display: flex; align-items: center; gap: 8px; }
+  .title-row h2 { margin: 0; font-size: 15px; }
+  .facts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .facts b { color: var(--ink); }
+  .count { background: #eef1f5; color: var(--ink); border-radius: 10px; padding: 0 7px; font-size: 11px; letter-spacing: 0; }
+  .pct { display: grid; grid-template-columns: 170px 1fr 52px; align-items: center; gap: 8px; margin: 4px 0; }
+  .pct-bar { height: 10px; background: #eef1f5; border-radius: 5px; overflow: hidden; }
+  .pct-bar div { height: 100%; border-radius: 5px; }
+  .pct-val { text-align: right; font-variant-numeric: tabular-nums; }
+  .filters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+  .filters label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); }
+  .filters select, .filters input { font: 12px system-ui; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+  .legend-line { margin-bottom: 6px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+  .sq.good { background: var(--ok); border: 1px solid #a8d9bb; }
+  .sq.badc { background: var(--bad); border: 1px solid #ecc0c0; }
+  .tablewrap { border: 1px solid var(--line); border-radius: 8px; overflow-x: scroll; max-width: 100%; }
+  /* macOS hides scrollbars until you scroll: keep this one always visible so it is clear the table scrolls */
+  .tablewrap::-webkit-scrollbar { height: 12px; -webkit-appearance: none; }
+  .tablewrap::-webkit-scrollbar-track { background: #eef1f5; }
+  .tablewrap::-webkit-scrollbar-thumb { background: #a9b3c1; border-radius: 6px; border: 2px solid #eef1f5; }
+  .tablewrap::-webkit-scrollbar-thumb:hover { background: #7d8898; }
+  .scrollhint { font-size: 11px; color: var(--muted); text-align: right; margin: 2px 2px 4px; }
+  section { min-width: 0; }                       /* let the panel keep its width; the table scrolls inside it */
+  #routes { width: max-content; min-width: 100%; }
+  /* the route column stays in view while scrolling sideways through the versions */
+  #routes th:first-child, #routes td:first-child { position: sticky; left: 0; z-index: 1; background: #fff;
+    box-shadow: 1px 0 0 var(--line); }
+  #routes th:first-child { background: #f6f8fb; z-index: 2; }
+  #routes tr.sel td:first-child { background: var(--sel); }
+  #routes th { font-size: 11px; background: #f6f8fb; border-bottom: 1px solid var(--line); padding: 6px; }
+  #routes td { padding: 5px 6px; }
+  #routes .rt { text-align: right; }
+  #routes td.v { text-align: right; min-width: 92px; }
+  #routes td.badc { background: #fdf3f3; }
+  #routes .m { font-variant-numeric: tabular-nums; font-weight: 600; }
+  #routes .tag { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  #routes .tag.used { color: var(--okink); }
+  #routes .tag.plainused { color: var(--badink); }
+  #routes tr:hover td.badc { background: #f9e4e4; }
+  #routes tr.sel td.badc { background: #f3dede; }
+  /* map overlays */
+  .overlay { position: absolute; z-index: 1000; background: #ffffffee; border: 1px solid var(--line); border-radius: 10px;
+             box-shadow: 0 4px 14px rgba(20,30,50,.14); padding: 8px 10px; }
+  #legend { top: 10px; right: 10px; max-height: calc(100% - 20px); overflow: auto; min-width: 210px; }
+  #legend label { display: flex; align-items: center; gap: 6px; margin: 2px 0; font-size: 12px; }
+  #legend label.sub { padding-left: 20px; color: var(--muted); }
+  #legend .grp { border-top: 1px solid var(--line); margin-top: 5px; padding-top: 4px; }
+  #info { left: 10px; bottom: 10px; max-width: 520px; }
+  #info table { font-size: 12px; }
+  #hint { left: 50%; top: 10px; transform: translateX(-50%); font-size: 12px; color: var(--muted); }
+  .pin { width: 26px; height: 26px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #fff;
+         box-shadow: 0 1px 4px rgba(0,0,0,.4); display: grid; place-items: center; }
+  .pin span { transform: rotate(45deg); color: #fff; font: 700 12px system-ui; }
+  .num { color: #fff; border-radius: 50%; width: 18px; height: 18px; font: 10px/18px system-ui; text-align: center; border: 1px solid #fff; }
+  kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #fff; }
+</style>
+</head>
+<body>
+<header><b>Guided route · Batch</b><span class="muted small" style="color:#c9d3e3">run the versions over many Google routes, then look at each one on the map</span>
+  <a href="/">Single route →</a></header>
+
+<aside>
+  <details class="card" id="newjob" open>
+    <summary><b>New job</b></summary>
+    <div class="muted small" style="margin:6px 0">An export of Google answers (ClickHouse <code>responsePayload</code>, Metabase .json/.csv,
+      unformatted) or cached quotes. Every Google route (alternatives too) is one test.
+      Real trips: keep files in <code>local/</code>.</div>
+    <input type="file" id="file" accept=".json,.jsonl,.ndjson,.csv,.tsv,.txt">
+    <h3>Versions</h3>
+    <div class="versions" id="versions"></div>
+    <h3>Settings</h3>
+    <div class="row"><span>Only the first N</span><input type="number" id="limit" value="0" title="0 = every route in the file"></div>
+    <div class="row"><span>Routes at once</span><input type="number" id="workers" value="4" title="run in parallel; use 1 for clean timings"></div>
+    <div class="row"><span>/match spacing (m)</span><input type="number" id="spacing" value="40"></div>
+    <div class="row"><span>Max /match points</span><input type="number" id="maxMatch" value="99"></div>
+    <div class="row"><span>Start/end margin (m)</span><input type="number" id="endMargin" value="0" title="v2/v3 only; v1 always 200 (backend)"></div>
+    <div class="row"><span>Length allowance (%)</span><input type="number" id="extraShare" value="5" title="a guided route is rejected if longer than Google's by more than max(50 m, this % of the trip); also the metres off still counted as correct. The backend uses 3 % today."></div>
+    <div class="row"><span>OSRM</span><input type="text" id="osrm" value="http://localhost:5002"></div>
+    <button class="primary" id="start" style="margin-top:8px">Run job</button>
+    <button id="stop" hidden style="width:100%;margin-top:4px">Stop</button>
+    <div class="bar" id="bar" hidden><div></div></div>
+    <div id="startmsg" class="small muted" style="margin-top:6px"></div>
+  </details>
+
+  <h3>Jobs</h3>
+  <div id="jobs"><div class="muted small">No jobs yet.</div></div>
+</aside>
+
+<div id="mapwrap">
+  <div id="map"></div>
+  <div id="hint" class="overlay">Open a job, then click a route on the right. <kbd>↑</kbd> <kbd>↓</kbd> move between routes.</div>
+  <div id="legend" class="overlay" hidden></div>
+  <div id="info" class="overlay" hidden></div>
+</div>
+
+<section id="panel"><div class="empty">Pick a job on the left, or start one.</div></section>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const VERSIONS = [
+  ['v1', 'v1 · backend today', '#d62728', true],
+  ['v2-1000', 'v2 · 1 point per km', '#1f5fd6', false],
+  ['v2-500', 'v2 · 1 per 500 m', '#8e44ad', true],
+  ['v2-250', 'v2 · 1 per 250 m', '#00a8b5', true],
+  ['v2-all', 'v2 · every matched point', '#e377c2', true],
+  ['v2-250p', 'v2-250p · v2-250, keeps split stretches', '#17becf', false],
+  ['v2-allp', 'v2-allp · v2-all, keeps split stretches', '#bcbd22', false],
+  ['v3-1', 'v3-1 · v1 + correction passes', '#ff9896', false],
+  ['v3-2', 'v3-2 · v2-1000 + correction passes', '#8c564b', false],
+];
+const colour = Object.fromEntries(VERSIONS.map(v => [v[0], v[2]]));
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const n = x => x == null ? '—' : Math.round(x).toLocaleString();
+const pc = x => x == null ? '—' : x + '%';
+const sw = c => `<span class="sw" style="background:${c}"></span>`;
+const post = async (url, body) => (await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})})).json();
+const when = id => id.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/, '$3/$2 $4:$5');
+
+$('versions').innerHTML = VERSIONS.map(([id, label, c, on]) =>
+  `<label><input type="checkbox" value="${id}" ${on ? 'checked' : ''}> ${sw(c)} ${label}</label>`).join('');
+
+const map = L.map('map', {zoomControl: true}).setView([12.97, 77.59], 12);
+const baseMaps = {
+  'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '© OpenStreetMap contributors'}),
+  'Esri streets': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {maxZoom: 19, attribution: 'Tiles © Esri'}),
+};
+baseMaps['OpenStreetMap'].addTo(map);
+L.control.layers(baseMaps, null, {position: 'bottomright'}).addTo(map);
+const pinIcon = (c, l) => L.divIcon({className: '', iconSize: [26, 26], iconAnchor: [13, 26], html: `<div class="pin" style="background:${c}"><span>${l}</span></div>`});
+
+// ---------- state ----------
+let job = null;            // the open job (summary + rows, no lines)
+let fVersion = 'any', fCorrect = 'wrong', fUsed = 'all', search = '';
+let tableScroll = 0;   // keeps the sideways position when the list redraws
+let openId = null, focus = null, layers = [], polling = null;
+
+// ---------- jobs list ----------
+async function loadJobs() {
+  const d = await (await fetch('/api/jobs')).json();
+  const jobs = d.jobs || [];
+  $('jobs').innerHTML = jobs.length ? jobs.map(j => {
+    const s = j.summary || {versions: {}};
+    const best = Object.entries(s.versions).sort((a, b) => (b[1].correct ?? -1) - (a[1].correct ?? -1))[0];
+    const state = j.state === 'running' ? `<span class="badge run">running ${j.done}/${j.total}</span>` : j.state === 'stopped' ? '<span class="badge bad">stopped</span>' : '';
+    return `<div class="card job ${job && job.id === j.id ? 'open' : ''}" data-id="${esc(j.id)}">
+      <div class="top"><b>${when(j.id)}</b>${state}<button class="del" title="delete this job" data-del="${esc(j.id)}">✕</button></div>
+      <div class="small muted">${esc(j.source || 'file')} · ${j.total} routes from ${j.searches ?? '?'} searches</div>
+      ${best ? `<div class="small">best: ${sw(colour[best[0]])}<b>${best[0]}</b> ${pc(best[1].correct)} correct · plain ${pc(s.plain && s.plain.correct)}</div>` : ''}
+      <div class="chips">${(j.versions || []).map(v => `<span class="chip">${sw(colour[v])}${v}</span>`).join('')}</div></div>`;
+  }).join('') : '<div class="muted small">No jobs yet.</div>';
+  document.querySelectorAll('.job').forEach(el => el.onclick = e => {
+    if (e.target.dataset.del) return;
+    openJob(el.dataset.id);
+  });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    if (!confirm(`Delete job ${when(b.dataset.del)}? Its saved file in local/batches goes too.`)) return;
+    const r = await post('/api/job/delete', {id: b.dataset.del});
+    if (!r.ok) return alert(r.error);
+    if (job && job.id === b.dataset.del) { job = null; clearMap(); $('panel').innerHTML = '<div class="empty">Job deleted.</div>'; }
+    loadJobs();
+  });
+  const running = jobs.find(j => j.state === 'running');
+  $('start').disabled = !!running;
+  $('stop').hidden = !running;
+  $('bar').hidden = !running;
+  if (running) $('bar').firstElementChild.style.width = (100 * running.done / Math.max(1, running.total)) + '%';
+  return jobs;
+}
+
+// ---------- start / stop ----------
+$('start').onclick = async () => {
+  const f = $('file').files[0];
+  const versions = [...document.querySelectorAll('#versions input:checked')].map(x => x.value);
+  if (!f) return $('startmsg').textContent = 'Choose the export file first.';
+  if (!versions.length) return $('startmsg').textContent = 'Tick at least one version.';
+  $('start').disabled = true;
+  $('startmsg').textContent = 'Reading the file…';
+  const d = await post('/batch/start', {text: await f.text(), name: f.name, versions, limit: $('limit').value, workers: $('workers').value,
+    spacing: $('spacing').value, maxMatch: $('maxMatch').value, endMargin: $('endMargin').value, extraShare: $('extraShare').value, osrm: $('osrm').value});
+  if (!d.ok) { $('startmsg').textContent = 'Failed: ' + d.error; $('start').disabled = false; return; }
+  $('startmsg').textContent = `${d.total} routes` + (d.skippedReading ? ` · ${d.skippedReading} skipped while reading` : '');
+  openJob(d.id);
+};
+$('stop').onclick = () => post('/batch/stop').then(tick);
+
+async function tick() {
+  clearTimeout(polling);
+  const jobs = await loadJobs();
+  const running = jobs.find(j => j.state === 'running');
+  if (job && (job.state === 'running' || (running && running.id === job.id))) await openJob(job.id, true);
+  if (running) polling = setTimeout(tick, 2000);
+}
+
+// ---------- one job ----------
+async function openJob(id, refresh = false) {
+  const d = await post('/api/job', {id});
+  if (!d.ok) { $('panel').innerHTML = `<div class="warn">${esc(d.error)}</div>`; return; }
+  const changed = !job || job.id !== id;
+  job = d;
+  if (changed) { openId = null; focus = null; clearMap(); }
+  renderPanel();
+  if (!refresh) { loadJobs(); if (d.state === 'running') tick(); }
+}
+
+// correct = length within the allowance of Google's distance (batch.py score_row)
+const ok = (r, tol) => !!(r && r.ok);
+const off = r => r && r.quoteOff != null ? r.quoteOff + r.routeOff : null;
+// what the driver ends up with: the guided route ("used"), or the plain route because of an issue
+const used = r => r.decision === 'GUIDED';
+const issue = r => ({guided_too_long: 'too long', guide_points_refused: 'OSRM refused points',
+  no_usable_guide_points: 'no usable points', follows_quote: 'not needed'}[r.reason] || r.reason);
+const usedText = r => used(r) ? `guided used · ${r.guides} pts` : `plain used · ${issue(r)}`;
+const routeUsed = r => used(r) ? 'guided' : r.reason === 'follows_quote' ? 'notneeded' : 'issue';
+const built = r => r.guided != null ? r.guided : r.distance;      // the route the version built (refused one too)
+
+function summaryHtml(s) {
+  if (!s || !s.used) return '<div class="muted small">No routes finished yet.</div>';
+  const vs = job.versions.filter(v => s.versions[v]);
+  const best = Math.max(...vs.map(v => s.versions[v].correct ?? -1));
+  const bar = (label, c, pct, strong) => `<div class="pct">
+      <div class="pct-label">${c ? sw(c) : ''} ${label}</div>
+      <div class="pct-bar"><div style="width:${pct ?? 0}%;background:${c || '#9aa4b2'}"></div></div>
+      <div class="pct-val ${strong ? 'best' : ''}">${pc(pct)}</div></div>`;
+  return bar('<span class="muted">no guide points (plain)</span>', null, s.plain.correct) +
+    vs.map(v => bar(`<b>${v}</b>`, colour[v], s.versions[v].correct, s.versions[v].correct === best)).join('') +
+    `<div class="small muted" style="margin-top:6px">Correct = the route the driver ends up with is within the length allowance
+      of Google's distance (longer or shorter). Other roads of about the same length are fine.
+      ${s.used} routes${s.skipped ? `, ${s.skipped} skipped` : ''}.</div>`;
+}
+
+function visibleRows() {
+  const vs = fVersion === 'any' ? job.versions : [fVersion];
+  let rows = (job.rows || []).filter(r => !r.skipped);
+  if (search) rows = rows.filter(r => String(r.id).toLowerCase().includes(search));
+  // a route is listed if one of the chosen versions matches both filters
+  const match = (x, r) => x &&
+    (fCorrect === 'all' || (fCorrect === 'correct') === ok(x, r.allowedOff)) &&
+    (fUsed === 'all' || fUsed === routeUsed(x));
+  rows = rows.filter(r => vs.some(v => match(r.versions[v], r)));
+  // routes where the versions disagree first, then the longest
+  const right = r => job.versions.filter(v => ok(r.versions[v], r.allowedOff)).length;
+  const mixed = r => { const k = right(r); return k > 0 && k < job.versions.length ? 1 : 0; };
+  return rows.sort((a, b) => mixed(b) - mixed(a) || b.quote - a.quote);
+}
+
+function renderPanel() {
+  const j = job, vs = j.versions, set = j.settings || {};
+  const share = set.extra_share != null ? Math.round(set.extra_share * 100) : 3;
+  const state = j.state === 'running' ? `<span class="badge run">running ${j.done}/${j.total}</span>` : j.state === 'stopped' ? '<span class="badge bad">stopped</span>' : '<span class="badge ok">done</span>';
+  const rows = visibleRows();
+  const cell = (x, r, f) => x == null ? '<td>—</td>' : `<td data-f="${f}" class="v ${ok(x, r.allowedOff) ? 'good' : 'badc'}"
+      title="${esc(`${f}: built ${n(built(x))} m · ${usedText(x)}` + (used(x) ? '' : ` → driver gets the plain route (${n(x.distance)} m)`) +
+        ` · driver's route ${x.lengthOff >= 0 ? '+' : ''}${n(x.lengthOff)} m vs Google (max ±${n(r.allowedOff)})` +
+        (x.why ? ` → WRONG: ${x.why}` : ' → correct') +
+        ` · on other roads: ${n(off(x))} m (info only)` + (x.problem ? ` · ${x.problem}` : ''))}">
+      <div class="m">${n(built(x))}</div><div class="tag ${used(x) ? 'used' : 'plainused'}">${used(x) ? 'guided' : 'plain · ' + esc(issue(x))}</div></td>`;
+  const table = rows.length ? `<table id="routes"><thead><tr><th>route</th><th class="rt">Google m</th><th class="rt">plain m</th>
+        ${vs.map(v => `<th class="rt">${sw(colour[v])} ${v}</th>`).join('')}</tr></thead><tbody>` +
+    rows.slice(0, 600).map(r => `<tr data-id="${esc(r.id)}" class="${r.id === openId ? 'sel' : ''}">
+      <td data-f="" title="${esc(r.id)}"><div class="m">${esc(String(r.search || r.id).slice(0, 8))}</div>${r.of > 1 ? `<div class="tag">route ${r.route} of ${r.of}</div>` : ''}</td>
+      <td class="rt"><div class="m">${n(r.quote)}</div></td>
+      <td data-f="plain" class="rt ${ok(r.plain, r.allowedOff) ? 'good' : 'badc'}" title="plain OSRM route · ${esc(r.plain.why || 'correct')}"><div class="m">${n(r.plain.distance)}</div></td>
+      ${vs.map(v => cell(r.versions[v], r, v)).join('')}</tr>`).join('') +
+    '</tbody></table>' + (rows.length > 600 ? `<div class="small muted">First 600 of ${rows.length}.</div>` : '')
+    : '<div class="empty">No routes match these filters.</div>';
+
+  $('panel').innerHTML = `
+    <div class="block">
+      <div class="title-row"><h2>Job ${when(j.id)}</h2>${state}</div>
+      <div class="small muted">${esc(j.source || '')}</div>
+      <div class="facts">
+        <span><b>${j.total}</b> routes</span><span><b>${j.searches}</b> searches</span>
+        <span>allowance <b>max(50 m, ${share} %)</b>${set.extra_share == null ? ' <span class="badge bad">old job</span>' : ''}</span>
+        <span>spacing <b>${set.spacing ?? '?'} m</b></span><span>${esc(j.osrm || '')}</span><span>${j.seconds ?? '?'} s</span>
+      </div>
+    </div>
+    <div class="block">
+      <h3>Correct</h3>
+      ${summaryHtml(j.summary)}
+    </div>
+    <div class="block">
+      <h3>Routes <span class="count">${rows.length}</span></h3>
+      <div class="filters">
+        <label>Version<select id="fVersion"><option value="any">any</option>${vs.map(v => `<option value="${v}">${v}</option>`).join('')}</select></label>
+        <label>Result<select id="fCorrect"><option value="all">all</option><option value="correct">correct</option><option value="wrong">wrong</option></select></label>
+        <label>Route used<select id="fUsed"><option value="all">all</option><option value="guided">guided route used</option><option value="issue">plain used: an issue</option><option value="notneeded">plain used: not needed</option></select></label>
+        <label>Search<input type="search" id="fSearch" placeholder="id" value="${esc(search)}"></label>
+      </div>
+      <div class="small muted legend-line"><span class="sq good"></span> correct <span class="sq badc"></span> wrong ·
+        numbers = length of the route each version built · click a row or a cell to draw it · <kbd>↑</kbd><kbd>↓</kbd> next</div>
+      ${vs.length > 2 ? `<div class="scrollhint">${vs.length} versions · scroll sideways for all →</div>` : ''}
+      <div class="tablewrap" id="tablewrap">${table}</div>
+    </div>`;
+  $('fVersion').value = fVersion; $('fCorrect').value = fCorrect; $('fUsed').value = fUsed;
+  $('fVersion').onchange = e => { fVersion = e.target.value; renderPanel(); };
+  $('fCorrect').onchange = e => { fCorrect = e.target.value; renderPanel(); };
+  $('fUsed').onchange = e => { fUsed = e.target.value; renderPanel(); };
+  $('fSearch').oninput = e => { search = e.target.value.trim().toLowerCase(); const p = e.target.selectionStart; renderPanel(); $('fSearch').focus(); $('fSearch').setSelectionRange(p, p); };
+  const tw = $('tablewrap');
+  if (tw) {
+    tw.scrollLeft = tableScroll;
+    tw.onscroll = () => { tableScroll = tw.scrollLeft; };
+    const head = tw.querySelector('thead');
+    if (head) head.onwheel = e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { tw.scrollLeft += e.deltaY; e.preventDefault(); } };
+  }
+  document.querySelectorAll('#routes td[data-f]').forEach(td => td.onclick = () =>
+    openRoute(td.parentElement.dataset.id, td.dataset.f || (fVersion !== 'any' ? fVersion : null)));
+  markFocus();
+}
+
+function markFocus() {
+  document.querySelectorAll('#routes tr').forEach(tr => {
+    tr.classList.toggle('sel', tr.dataset.id === openId);
+    tr.querySelectorAll('td[data-f]').forEach(td => td.classList.toggle('focus', tr.dataset.id === openId && !!focus && td.dataset.f === focus));
+  });
+}
+
+// ---------- one route on the map ----------
+function clearMap() {
+  layers.forEach(l => l.layer.remove());
+  layers = [];
+  $('legend').hidden = true;
+  $('info').hidden = true;
+  $('hint').hidden = false;
+}
+
+async function openRoute(id, f) {
+  openId = id; focus = f;
+  markFocus();
+  const d = await post('/api/route', {job: job.id, id});
+  if (!d.ok) { $('info').hidden = false; $('info').innerHTML = `<div class="warn">${esc(d.error)}</div>`; return; }
+  draw(d.route);
+  const tr = document.querySelector(`#routes tr[data-id="${CSS.escape(id)}"]`);
+  if (tr) tr.scrollIntoView({block: 'nearest'});
+}
+
+function draw(r) {
+  clearMap();
+  $('hint').hidden = true;
+  const g = r.geo || {versions: {}};
+  if (!g.quoted || g.quoted.length < 2) { $('info').hidden = false; $('info').innerHTML = `<b>${esc(r.id)}</b><div class="warn">${esc(r.skipped || 'no lines saved for this route')}</div>`; return; }
+  const add = (group, label, layer, on) => layers.push({group, label, layer, on});
+  // what a click shows: a version → Google + that version; plain → Google + plain; the id → everything
+  const show = grp => focus == null ? (grp !== 'plain' || true) : grp === focus || grp === 'google' || (grp === 'plain' && focus === 'plain');
+  const src = g.quoted[0], dst = g.quoted[g.quoted.length - 1];
+  add('google', `${sw('var(--google)')} <b>Google</b> ${n(r.quote)} m${r.of > 1 ? ` · route ${r.route}/${r.of}` : ''}`,
+      L.layerGroup([L.polyline(g.quoted, {color: getComputedStyle(document.documentElement).getPropertyValue('--google'), weight: 7, opacity: .55}),
+                    L.marker(src, {icon: pinIcon('#12a150', 'A')}), L.marker(dst, {icon: pinIcon('#d93a3a', 'B')})]), true);
+  add('plain', `${sw('var(--plain)')} plain OSRM ${n(r.plain && r.plain.distance)} m`, L.polyline(g.plain || [], {color: '#2ca02c', weight: 5, opacity: .7, dashArray: '1 8', lineCap: 'round'}), show('plain') && (focus === 'plain' || focus == null));
+  job.versions.forEach(v => {
+    const gv = g.versions[v], rv = r.versions[v];
+    if (!gv || !rv) return;
+    const c = colour[v];
+    // approved: the guided route (solid). Rejected: the guided route it built and refused (dashed), so it is
+    // clear why; the driver then gets the plain route (its own layer). No points / not needed: nothing guided.
+    const pts = L.layerGroup(gv.guides.map((p, i) => L.marker(p.p, {icon: L.divIcon({className: '',
+        html: `<div class="num" style="background:${c}">${i + 1}</div>`, iconSize: [18, 18]})}).bindTooltip(`${v} #${i + 1} · ${esc(p.road || '(no name)')} · ${p.along} m along`)));
+    if (used(rv)) {
+      const likePlain = rv.samePlain >= 90 ? ` <span style="color:var(--badink)">· ${rv.samePlain} % the same roads as plain</span>` : '';
+      add(v, `${sw(c)} <b>${v}</b> guided route used · ${n(rv.distance)} m${likePlain}`, L.polyline(gv.line, {color: c, weight: 5, opacity: .95})
+        .bindTooltip(`${v}: guided route used, ${n(rv.distance)} m`), show(v));
+    } else if (gv.refused && gv.refused.length) {
+      const why = rv.reason === 'guided_too_long' ? `too long: +${n(rv.guided - r.quote)} m, max +${n(rv.allowed)}` : issue(rv);
+      add(v, `${sw(c)} <b>${v}</b> <span style="color:var(--badink)">rejected</span> guided route · ${n(rv.guided)} m (${esc(why)}) <span class="muted">dashed</span>`,
+        L.polyline(gv.refused, {color: c, weight: 4, opacity: .95, dashArray: '10 7'}).bindTooltip(`${v}: rejected guided route, ${n(rv.guided)} m · ${esc(why)} → driver gets the plain route`), show(v));
+    } else {
+      add(v, `${sw(c)} <b>${v}</b> plain used · ${esc(issue(rv))} <span class="muted">(no guided route)</span>`, L.layerGroup(), false);
+    }
+    // where this version's route (the refused one if rejected) leaves Google: red, so the problem is easy to see
+    const away = rv.awayParts || [];
+    if (away.length) {
+      const total = away.reduce((t, a) => t + a.length, 0);
+      add(v, `${sw('#d62728')} ${v}: leaves Google in ${away.length} place${away.length > 1 ? 's' : ''}, ${n(total)} m (red)`,
+        L.layerGroup(away.map((a, i) => L.polyline(a.line, {color: '#d62728', weight: 7, opacity: .85})
+          .bindTooltip(`${v}${used(rv) ? '' : ' (rejected route)'}: off Google ${n(a.from)}–${n(a.to)} m along it, ${n(a.length)} m`))),
+        show(v) && (focus === v || job.versions.length === 1 || !used(rv)));
+    }
+    if ((rv.droppedWhy || []).length)
+      add(v, `<span class="small" style="color:var(--badink)">${v} skipped ${rv.droppedWhy.map(d => d.from == null ? esc(d.why) : `${n(d.from)}–${n(d.to)} m of Google: ${esc(d.why)}`).join('; ')}</span>`, L.layerGroup(), false);
+    if (gv.guides.length)
+      add(v, `${sw(c)} ${v} guide points (${gv.guides.length})`, pts, focus === v || (!used(rv) && show(v) && focus != null));
+  });
+  // legend with toggles; a group's tick switches its items
+  const groups = [...new Set(layers.map(l => l.group))];
+  $('legend').innerHTML = `<div class="small muted" style="margin-bottom:4px">${focus ? `showing <b>${esc(focus)}</b> · <a href="#" id="showall">show all</a>` : 'all versions'}</div>` +
+    groups.map(gr => {
+      const own = layers.map((l, i) => [l, i]).filter(([l]) => l.group === gr);
+      return `<div class="${gr === 'google' ? '' : 'grp'}">` + own.map(([l, i], k) =>
+        `<label class="${k ? 'sub' : ''}"><input type="checkbox" data-i="${i}" ${l.on ? 'checked' : ''}> ${l.label}</label>`).join('') + '</div>';
+    }).join('');
+  const apply = () => layers.forEach((l, i) => document.querySelector(`#legend input[data-i="${i}"]`).checked ? l.layer.addTo(map) : l.layer.remove());
+  document.querySelectorAll('#legend input').forEach(b => b.onchange = () => {
+    const l = layers[+b.dataset.i];
+    if (layers.findIndex(x => x.group === l.group) === +b.dataset.i && l.group !== 'google')
+      layers.forEach((x, i) => { if (x.group === l.group) document.querySelector(`#legend input[data-i="${i}"]`).checked = b.checked; });
+    apply();
+  });
+  if ($('showall')) $('showall').onclick = e => { e.preventDefault(); focus = null; markFocus(); draw(r); };
+  apply();
+  $('legend').hidden = false;
+  map.fitBounds(L.polyline([...g.quoted, ...(g.plain || [])]).getBounds(), {padding: [50, 50]});
+
+  // what happened, per version
+  $('info').innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px"><b>${esc(r.id)}</b><span class="small muted">${(r.quote / 1000).toFixed(1)} km · allowed off ${n(r.allowedOff)} m</span></div>
+    <table><tr><th></th><th>route used</th><th title="the route the version built (the refused one too)">built m</th><th title="what the driver ends up with">driver gets m</th><th>pts</th><th>ms</th></tr>
+      <tr><td>${sw('#2ca02c')} plain</td><td class="${ok(r.plain, r.allowedOff) ? 'good' : ''}" style="text-align:left">no guide points</td><td>${n(r.plain.distance)}</td><td>${n(r.plain.distance)}</td><td>—</td><td>—</td></tr>
+      ${job.versions.filter(v => r.versions[v]).map(v => { const x = r.versions[v]; return `<tr><td>${sw(colour[v])} ${v}</td>
+        <td class="${ok(x, r.allowedOff) ? 'good' : ''}" style="text-align:left" title="${esc(x.problem || x.reason)}">${esc(usedText(x))}</td>
+        <td>${n(x.guided != null ? x.guided : x.distance)}</td><td>${n(x.distance)}${x.decision !== 'GUIDED' ? ' <span class="small muted">plain</span>' : ''}</td><td>${x.guides}</td><td>${n(x.osrmMs)}</td></tr>` +
+        (x.refusedOff ? `<tr class="small"><td></td><td colspan="5" style="text-align:left;color:var(--muted)">↳ refused guided route: ${n(x.refusedOff.length)} m
+          (+${n(x.guided - r.quote)}, max +${n(x.allowed)}), off ${n(x.refusedOff.quoteOff + x.refusedOff.routeOff)} m` +
+          (x.refusedOff.from != null ? `, leaves Google from ${n(x.refusedOff.from)} to ${n(x.refusedOff.to)} m of ${n(x.refusedOff.length)}` : ', follows Google all the way') + `</td></tr>` : ''); }).join('')}
+    </table>`;
+  $('info').hidden = false;
+}
+
+// ↑ / ↓: the previous / next route in the list, same focus
+document.addEventListener('keydown', e => {
+  if (!openId || !['ArrowDown', 'ArrowUp'].includes(e.key) || ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+  const ids = [...document.querySelectorAll('#routes tr[data-id]')].map(tr => tr.dataset.id);
+  const i = ids.indexOf(openId) + (e.key === 'ArrowDown' ? 1 : -1);
+  if (i >= 0 && i < ids.length) { e.preventDefault(); openRoute(ids[i], focus); }
+});
+
+loadJobs().then(jobs => { if (jobs.length) { $('newjob').open = false; openJob(jobs[0].id); } });
+</script>
+</body>
+</html>

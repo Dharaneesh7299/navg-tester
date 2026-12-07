@@ -21,6 +21,7 @@ differences on a map. All logic is in Python. It calls an OSRM server; nothing i
 |---|---|
 | `match_guided.py` | The versions (v1 = backend, v2-1000/500/250/all) and the measurements. CLI and library. |
 | `test-ui.py`, `test-ui.html` | Local page: paste a quote, run the versions, compare them on a map. |
+| `batch.py` | Many quotes at once (an export, e.g. from ClickHouse): % of trips each version gets right. CLI, and the page's **Batch** mode. |
 | `check-quote.py` | For each quote point, the nearest road OSRM knows (finds quotes outside the OSRM map). |
 | `osrm/` | Build and run a south India OSRM on port 5002 (`osrm/data`, gitignored). |
 | `local-stack/` | Tools that need the local Namma Yatri stack: book test rides with newman, backend parity. |
@@ -58,6 +59,19 @@ Both default to `--osrm http://localhost:5002`.
 **Quote formats:** the cached JSON (`{"points":[{"lat","lon"}...],"distance":...}` or that JSON as a string),
 `[[lat, lon], ...]`, `lat,lon` lines, or an encoded polyline (5 or 6 digits).
 
+**Batch page**: `http://localhost:8765/batch`
+- **New job:** pick an export (ClickHouse `responsePayload` via Metabase .json/.csv, unformatted, or cached quotes), tick
+  versions, Run. **Every Google route** of an answer is a test; ★ marks the one the rider app quotes
+  (`getEfficientRouteInfo`, distanceWeightage 70 assumed). Alternatives on the same roads as another are dropped.
+- **Jobs** are saved by start time in `local/batches/<time>.json` (every route's lines) and `.meta.json` (summary), and
+  can be reopened or deleted from the page. The terminal run saves there too:
+  `./batch.py local/quotes.json --versions v1,v2-250,v2-all`.
+- **Summary**, two views: ★ selected route (what drivers get) and all Google routes (more cases, harder ones).
+  **Correct** = the driver's route is within max(50 m, 5 %) of Google's distance, longer or shorter (other roads of the same length are fine); **exact** = 0 m; **fixes** = of the
+  routes OSRM alone gets wrong, % the version gets right; **broke** = right without guide points, wrong with them.
+- **Routes list:** metres off and why, per version. Click a route: Google + every version on the map; click a
+  number: Google + that version only (with its guide points and refused route). ↑/↓ move between routes.
+
 ## Getting a real Google quote
 
 The backend caches the quoted route at search for ~1 hour, in Redis under
@@ -87,7 +101,7 @@ In both v3 versions, a correction pass looks only where the guided route is stil
 
 **Start and end:** v1 (like the backend) looks for no stretch within 200 m of the trip's start or end. v2/v3 use the **whole trip** by default (`--end-margin 0`, page: Settings → Start/end margin), because a wrong side near pickup or drop is a real error. `--end-margin 200` restores the backend's rule.
 
-A Google point is **usable** if /match placed it within 15 m with no doubt, and it is >50 m inside the stretch.
+A Google point is **usable** if /match placed it within 15 m with no doubt, anywhere in the stretch (its ends included).
 Picks are at least min(200 m, part ÷ 2) apart. A part with no usable point gets none.
 
 ## Local stack tools (`local-stack/`)

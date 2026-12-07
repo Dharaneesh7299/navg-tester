@@ -62,6 +62,7 @@
   <div class="row">
     <button type="button" class="src active" data-src="paste">Paste / draw quote</button>
     <button type="button" class="src" data-src="book">Book a local ride</button>
+    <a href="/batch" style="flex:none;align-self:center;margin-left:4px">Batch →</a>
   </div>
 
   <div id="paste-box">
@@ -86,6 +87,7 @@
     </div>
   </div>
 
+  <div id="single-opts">
   <div class="row">
     <span style="flex:none;width:130px">Google distance (m)</span>
     <input type="number" id="gdist" placeholder="optional: Google's own km × 1000">
@@ -94,6 +96,7 @@
     <span style="flex:none;width:130px">Driver heading (°)</span>
     <input type="number" id="bearing" placeholder="optional, 0–359">
   </div>
+  </div>
 
 
   <h2>Versions</h2>
@@ -101,14 +104,16 @@
 
   <details>
     <summary>Settings</summary>
-    <div class="row"><span style="flex:none;width:150px">/match spacing (m)</span><input type="number" id="spacing" value="20"></div>
+    <div class="row"><span style="flex:none;width:150px">/match spacing (m)</span><input type="number" id="spacing" value="40"></div>
     <div class="row"><span style="flex:none;width:150px">Max /match points</span><input type="number" id="maxMatch" value="99"></div>
     <div class="row"><span style="flex:none;width:150px">Start/end margin (m)</span><input type="number" id="endMargin" value="0" title="v2/v3: metres at the start and end of the trip where no stretch is looked for. 0 = the whole trip. v1 always uses 200 (backend)."></div>
+    <div class="row"><span style="flex:none;width:150px">Length allowance (%)</span><input type="number" id="extraShare" value="5" title="the guided route is refused if longer than Google's by more than max(50 m, this % of the trip). The backend uses 3 % today."></div>
     <div class="row"><span style="flex:none;width:150px">OSRM</span><input type="text" id="osrm" value="http://localhost:5002"></div>
   </details>
 
   <button type="button" id="run">Run</button>
   <div id="status"></div>
+  <div id="trip"></div>
   <div id="result"></div>
 </div>
 <div class="panel right" id="rightpanel" hidden>
@@ -123,6 +128,8 @@ const VERSIONS = [
   ['v2-500', 'v2 · stretch /match, 1 per 500 m', '#8e44ad', false],
   ['v2-250', 'v2 · stretch /match, 1 per 250 m', '#00a8b5', false],
   ['v2-all', 'v2 · stretch /match, every matched point', '#e377c2', false],
+  ['v2-250p', 'v2-250p · v2-250, keeps split stretches', '#17becf', false],
+  ['v2-allp', 'v2-allp · v2-all, keeps split stretches', '#bcbd22', false],
   ['v3-1', 'v3-1 · v1 + up to 2 correction passes the v1 way', '#ff9896', true],
   ['v3-2', 'v3-2 · v2-1000 + up to 2 correction passes the v2 way', '#8c564b', true],
 ];
@@ -132,7 +139,12 @@ document.getElementById('versions').innerHTML = VERSIONS.map(([id, label, c, on]
 
 const coverage = [[12.90, 77.55], [13.00, 77.65]];
 const map = L.map('map').fitBounds(coverage);
-L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {maxZoom: 19, attribution: 'Tiles © Esri'}).addTo(map);
+const baseMaps = {
+  'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '© OpenStreetMap contributors'}),
+  'Esri streets': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {maxZoom: 19, attribution: 'Tiles © Esri'}),
+};
+baseMaps['OpenStreetMap'].addTo(map);
+L.control.layers(baseMaps, null, {position: 'bottomright'}).addTo(map);
 L.rectangle(coverage, {color: '#5b6575', weight: 1, dashArray: '6 6', fill: false, interactive: false}).addTo(map);
 
 let source = 'paste', clickMode = null, drawn = null, pins = {}, results = null, control = null;
@@ -191,7 +203,7 @@ $('run').onclick = async () => {
   const versions = [...document.querySelectorAll('#versions input:checked')].map(x => x.value);
   if (!versions.length) { $('status').textContent = 'Pick at least one version.'; return; }
   const req = {source, versions, googleDistance: $('gdist').value, bearing: $('bearing').value,
-               spacing: $('spacing').value, maxMatch: $('maxMatch').value, endMargin: $('endMargin').value, osrm: $('osrm').value};
+               spacing: $('spacing').value, maxMatch: $('maxMatch').value, endMargin: $('endMargin').value, extraShare: $('extraShare').value, osrm: $('osrm').value};
   if (source === 'paste') {
     req.quoteText = $('quote').value;
     if (!req.quoteText.trim()) { $('status').textContent = 'Paste or draw the quote first.'; return; }
@@ -203,7 +215,7 @@ $('run').onclick = async () => {
   $('status').textContent = source === 'book' ? 'Booking a ride and running the versions… (10–40 s)' : 'Running the versions…';
   clearResults();
   $('result').innerHTML = '';
-  $('result').innerHTML = '';
+  $('trip').innerHTML = '';
   try {
     const d = await (await fetch('/run', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(req)})).json();
     if (!d.ok) { $('status').textContent = 'Failed: ' + d.error; return; }
@@ -225,7 +237,7 @@ function clearResults() {
   if ($('rightpanel')) $('rightpanel').hidden = true;
 }
 
-function show(d) {
+function show(d, target = 'result', focus = null) {
   clearResults();
   if (control) control.remove();
   const R = d.results, all = [], items = [];
@@ -297,6 +309,11 @@ function show(d) {
     items.forEach((it, i) => { if (it.group === g && !/\/match/.test(it.label)) document.querySelector(`#layers input[data-item="${i}"]`).checked = b.checked; });
     apply();
   });
+  if (focus) items.forEach((it, i) => {
+    if (it.group === 'On the map') return;
+    document.querySelector(`#layers input[data-item="${i}"]`).checked = it.group === focus && !it.disabled && !/\/match/.test(it.label);
+  });
+  document.querySelectorAll('#layers input[data-group]').forEach(b => b.checked = !focus || groups[+b.dataset.group] === focus);
   apply();
   map.fitBounds(L.polyline(d.quoted).getBounds(), {padding: [40, 40]});
 
@@ -342,7 +359,7 @@ function show(d) {
       parity = `<div class="${same ? '' : 'warn'}">Backend: ${kind} · ${m(d.backend.distance)} m — ${same ? 'same as v1 ✔' : 'differs from v1'}</div>`;
     }
   }
-  $('result').innerHTML = `
+  $(target).innerHTML = `
     <div class="log">Google ${m(d.quoteDistance)} m · plain ${m(R[0] && R[0].plainDistance)} m · allowed +${m(R[0] && R[0].allowedExtra)} m</div>
     <table class="cmp" id="vlist">
       <tr><th>Version</th><th>Status</th><th>Route</th><th>Points</th><th>Time</th></tr>${rows}
@@ -351,6 +368,7 @@ function show(d) {
     ${parity}
     <details><summary>More details</summary>${detail}${callsTable}${notes.length ? `<div class="log">${notes.map(esc).join('<br>')}</div>` : ''}</details>`;
 }
+
 </script>
 </body>
 </html>
