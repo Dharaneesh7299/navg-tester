@@ -410,9 +410,17 @@ def job_get(req):
     """A job's summary and rows (without the lines): the one running, else a saved one."""
     job = JOB["job"]
     if job and job.id == req.get("id") and (job.state == "running" or not (JOBS_DIR / f"{job.id}.json").exists()):
-        return job.status(rows=True)
+        return {**job.status(rows=True), "notes": batch.load_notes(JOBS_DIR, job.id)}
     full = cached_job(req["id"])
-    return {**full, "rows": [{k: v for k, v in r.items() if k != "geo"} for r in full["rows"]]}
+    return {**full, "rows": [{k: v for k, v in r.items() if k != "geo"} for r in full["rows"]],
+            "notes": batch.load_notes(JOBS_DIR, req["id"])}
+
+
+def note_set(req):
+    """One quote's note (empty removes it); kept beside the job in local/batches/<id>.notes.json."""
+    if not req.get("job") or req.get("id") is None:
+        raise ValueError("job and id are needed")
+    return {"notes": batch.save_note(JOBS_DIR, req["job"], req["id"], req.get("note"))}
 
 
 def route_get(req):
@@ -581,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         handlers = {"/run": run, "/batch/start": batch_start, "/batch/import": batch_import, "/api/snap": snap_get, "/api/restricted": restricted_get, "/batch/stop": lambda r: (JOB["job"] and JOB["job"].stop()) or {},
-                    "/api/job": job_get, "/api/route": route_get, "/api/job/delete": job_delete}
+                    "/api/job": job_get, "/api/route": route_get, "/api/job/delete": job_delete, "/api/note": note_set}
         if self.path not in handlers:
             self.send_error(404)
             return

@@ -102,6 +102,12 @@
   .quotes .lenok { color: #777; }
   .quotes .lenbad { color: var(--badink); font-weight: 600; }
   .quotes .id { color: #5f6368; }
+  .note { width: 220px; padding: 4px 6px; border: 1px solid transparent; border-radius: 5px; font: 12px system-ui; background: transparent; }
+  .note:hover { border-color: #cbd5e1; background: #fff; }
+  .note:focus { border-color: var(--blue); background: #fff; outline: none; }
+  .note.has { background: #fff8db; border-color: #f0d48a; }
+  .note.saved { border-color: #16a34a; }
+  #mapNote { width: 360px; }
 
   /* the map: this page's own Leaflet map, opened over the results like Disha's map window */
   #mapModal { position: fixed; inset: 0; z-index: 2000; background: rgba(20, 25, 35, .45); display: flex; align-items: center; justify-content: center; }
@@ -201,6 +207,7 @@
   <div class="modal">
     <div class="modal-head">
       <div class="ids" id="mapIds"></div>
+      <input class="note" id="mapNote" placeholder="note for this quote… (Enter saves)">
       <div class="acts">
         <label><input type="checkbox" id="restrictOn"> private / restricted roads</label>
         <span class="small muted" id="mapPos"></span>
@@ -266,9 +273,10 @@ const PAGE = 50, LOOP_MIN = 50;
 let job = null;            // the open job (summary + rows, no lines)
 let jobsList = [], jobsOffset = 0, polling = null;
 // quotes filters, as Disha's Results tab, plus this page's length check
-const F = {q: '', focus: '', sort: '', reason: '', check: '', decision: '', result: '', picked: 'all', minPct: ''};
+const F = {q: '', focus: '', sort: '', reason: '', check: '', decision: '', result: '', picked: 'all', minPct: '', noted: ''};
 let offset = 0, listIds = [];
 let openId = null, focus = null, layers = [];
+let notes = {};            // route id → note, saved in local/batches/<job>.notes.json
 
 // ---------- tabs (#run, #jobs, #job/<id>) ----------
 function route() {
@@ -393,9 +401,10 @@ async function openJob(id, refresh = false) {
   if (!d.ok) { $('resHead').innerHTML = `<div class="error">${esc(d.error)}</div>`; return; }
   const changed = !job || job.id !== id;
   job = d;
+  notes = d.notes || {};
   if (changed) {
     closeMap(); offset = 0;
-    F.focus = job.versions[0] || ''; F.reason = ''; F.check = ''; F.decision = ''; F.result = '';
+    F.focus = job.versions[0] || ''; F.reason = ''; F.check = ''; F.decision = ''; F.result = ''; F.noted = '';
     F.sort = hasOverlap() ? 'worst' : 'abs';
   }
   renderResults();
@@ -458,8 +467,10 @@ function renderResults() {
   $('resHead').innerHTML = `<div class="head"><strong class="mono">Job ${when(j.id)}</strong>${stateBadge(j)}
       <span class="small muted">${esc(j.source || '')}</span>
       <span class="small muted">allowance <b>max(50 m, ${share} %)</b> · ${esc(j.osrm || '')}${set.spacing ? ` · spacing ${set.spacing} m` : ''}</span>
+      <button class="btn btn-sm" id="dlNotes" title="every quote with a note: ids and the note, as a CSV to share">Download notes (<span id="noteCount">${Object.keys(notes).length}</span>)</button>
       ${multi ? `<label class="small muted">Google route <select id="fPicked"><option value="all">every route</option><option value="picked">only the one the rider app keeps</option></select></label>` : ''}</div>
     ${j.state === 'running' ? `<div class="prog"><span class="prog-track"><span class="prog-fill" style="width:${100 * j.done / Math.max(1, j.total)}%"></span></span><span class="mono small">${j.done}/${j.total}</span></div>` : ''}`;
+  $('dlNotes').onclick = downloadNotes;
   if ($('fPicked')) { $('fPicked').value = F.picked; $('fPicked').onchange = e => { F.picked = e.target.value; offset = 0; renderResults(); }; }
   renderCompare();
   renderQuotesShell();
@@ -558,7 +569,7 @@ function renderQuotesShell() {
   if (!sorts.some(([k]) => k === F.sort)) F.sort = sorts[0][0];
   $('resQuotes').innerHTML = `<h4>Quotes</h4>
     <div class="controls">
-      <label>Trip id <input type="search" id="fQ" placeholder="call, txn or search id…" value="${esc(F.q)}"></label>
+      <label>Trip id <input type="search" id="fQ" placeholder="id, or words in a note…" value="${esc(F.q)}"></label>
       <label>Focus logic <select id="fFocus">${vs.map(v => `<option value="${v}">${v}</option>`).join('')}</select></label>
       <label>Order <select id="fSort">${sorts.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
       <label>Its reason <select id="fReason"><option value="">All</option>${Object.entries(reasons).sort((a, b) => b[1] - a[1])
@@ -569,6 +580,7 @@ function renderQuotesShell() {
       <label title="this page's length check on the route the driver ends up with">Length <select id="fResult"><option value="">All</option>
         <option value="correct">within allowance</option><option value="wrong">off Google's length</option></select></label>
       <label title="only trips whose length differs from Google's by at least this many percent, either way">Differs ≥ % <input type="number" id="fMinPct" min="0" step="0.5" placeholder="any" value="${esc(F.minPct)}"></label>
+      <label>Notes <select id="fNoted"><option value="">All</option><option value="yes">With a note</option><option value="no">Without a note</option></select></label>
       <span class="mono" id="qCount"></span>
       <span class="pager"><button id="qPrev">‹ Prev</button><button id="qNext">Next ›</button></span>
     </div>
@@ -579,6 +591,7 @@ function renderQuotesShell() {
   bind('fCheck', 'check', v => { if (v) { F.decision = ''; F.reason = ''; F.q = ''; } });
   bind('fDecision', 'decision', v => { if (v) F.check = ''; });
   bind('fResult', 'result');
+  bind('fNoted', 'noted');
   let t;
   $('fQ').oninput = e => { clearTimeout(t); t = setTimeout(() => { F.q = e.target.value.trim().toLowerCase(); offset = 0; renderQuotes(); }, 250); };
   $('qPrev').onclick = () => { offset = Math.max(0, offset - PAGE); renderQuotes(); };
@@ -590,7 +603,8 @@ function filteredRows() {
   const v = F.focus, vs = job.versions;
   let rows = rowsAll();
   if (F.check) rows = commonRows(rows);
-  if (F.q) rows = rows.filter(r => [r.id, r.search, r.callId].some(s => String(s || '').toLowerCase().includes(F.q)));
+  if (F.q) rows = rows.filter(r => [r.id, r.search, r.callId, notes[r.id]].some(s => String(s || '').toLowerCase().includes(F.q)));
+  if (F.noted) rows = rows.filter(r => !!notes[r.id] === (F.noted === 'yes'));
   const X = r => r.versions[v];
   if (F.reason) rows = rows.filter(r => X(r) && X(r).reason === F.reason);
   if (F.decision) rows = rows.filter(r => X(r) && (F.decision === 'GUIDED') === used(X(r)) && !failed(X(r)));
@@ -642,7 +656,7 @@ function renderQuotes() {
   const hasWhen = rows.some(r => r.createdAt);
   $('qTable').innerHTML = rows.length ? `<table class="table quotes"><thead><tr>${hasWhen ? '<th>When (IST)</th>' : ''}<th>Trip</th><th>Quote</th><th>Points</th>
       <th title="OSRM's own route, no guidance">Plain</th>
-      ${vs.map(v => `<th class="lc mono">${sw(colour[v])}${v}<br><span class="sub">${hasOverlap() ? 'overlap' : 'length'} · decision</span></th>`).join('')}<th></th></tr></thead><tbody>` +
+      ${vs.map(v => `<th class="lc mono">${sw(colour[v])}${v}<br><span class="sub">${hasOverlap() ? 'overlap' : 'length'} · decision</span></th>`).join('')}<th>Note</th><th></th></tr></thead><tbody>` +
     rows.slice(offset, to).map(r => `<tr class="row ${r.id === openId ? 'sel' : ''}" data-id="${esc(r.id)}">
       ${hasWhen ? `<td class="mono">${istTime(r.createdAt)}</td>` : ''}
       <td class="mono id" title="${esc(r.callId ? `Disha call ${r.callId}\nsearch ${r.id}` : r.id)}">${esc(String(r.callId || r.search || r.id).slice(0, 8))}
@@ -651,12 +665,61 @@ function renderQuotes() {
       <td class="mono">${r.points}<span class="sub"> · ${r.points > 1 ? Math.round(r.quote / (r.points - 1)) : '—'} m</span></td>
       <td class="mono ${r.plain && r.plain.distance != null && !ok(r.plain) ? 'bad' : ''}">${r.plain && r.plain.distance != null ? n(r.plain.distance) + ' m' : '—'}</td>
       ${vs.map(v => cellHtml(r.versions[v], r, v)).join('')}
+      <td class="notecell"><input class="note ${notes[r.id] ? 'has' : ''}" data-note="${esc(r.id)}" placeholder="add a note…" value="${esc(notes[r.id] || '')}" title="${esc(notes[r.id] || 'Enter or click away to save')}"></td>
       <td><button class="btn btn-sm">Map</button></td></tr>`).join('') + '</tbody></table>'
     : '<div class="empty">No quotes match these filters.</div>';
+  $('qTable').querySelectorAll('input[data-note]').forEach(bindNote);
   $('qTable').querySelectorAll('tr.row').forEach(tr => tr.onclick = e => {
+    if (e.target.closest('.notecell')) return;
     const td = e.target.closest('td[data-f]');
     showRoute(tr.dataset.id, td ? td.dataset.f : null);
   });
+}
+
+// ---------- notes ----------
+async function saveNote(id, text) {
+  const jobId = job.id;
+  const d = await post('/api/note', {job: jobId, id, note: text});
+  if (!d.ok) { alert('Note not saved: ' + d.error); return false; }
+  if (job && job.id === jobId) notes = d.notes || {};
+  if ($('noteCount')) $('noteCount').textContent = Object.keys(notes).length;
+  // the same quote's other box (table ↔ map window) shows the new note
+  document.querySelectorAll('input[data-note]').forEach(el => {
+    if (el.dataset.note !== id || el === document.activeElement) return;
+    el.value = notes[id] || ''; el.classList.toggle('has', !!notes[id]);
+  });
+  return true;
+}
+function bindNote(el) {
+  const commit = async () => {
+    const id = el.dataset.note, text = el.value.trim();
+    if (!id || (notes[id] || '') === text) return;
+    if (await saveNote(id, text)) {
+      el.classList.toggle('has', !!text); el.title = text || 'Enter or click away to save';
+      el.classList.add('saved'); setTimeout(() => el.classList.remove('saved'), 800);
+    }
+  };
+  el.onchange = commit;
+  el.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); el.blur(); } if (e.key === 'Escape') { el.value = notes[el.dataset.note] || ''; el.blur(); } };
+  el.onclick = e => e.stopPropagation();
+}
+bindNote($('mapNote'));
+
+// every quote with a note, as a CSV: what to share
+function downloadNotes() {
+  const ids = Object.keys(notes);
+  if (!ids.length) return alert('No notes in this job yet.');
+  const byId = Object.fromEntries((job.rows || []).map(r => [r.id, r]));
+  const q = v => /[",\n]/.test(String(v ?? '')) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v ?? '');
+  const lines = [['call_id', 'search_id', 'route', 'quote_km', 'note'].join(',')].concat(ids.map(id => {
+    const r = byId[id] || {};
+    return [r.callId || '', r.search || id, r.of > 1 ? `${r.route} of ${r.of}` : '', r.quote ? (r.quote / 1000).toFixed(2) : '', notes[id]].map(q).join(',');
+  }));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n') + '\n'], {type: 'text/csv'}));
+  a.download = `notes-${job.id}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function markFocus() {
@@ -695,6 +758,9 @@ function showRoute(id, f) {
   $('mapIds').innerHTML = r ? `<b class="mono">${esc(String(r.callId || r.search || r.id).slice(0, 8))}</b>
       <span>${copy('call', r.callId)} ${copy(r.callId ? 'search' : 'id', r.id)}</span>` : esc(id);
   $('mapIds').querySelectorAll('[data-copy]').forEach(b => b.onclick = () => navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy));
+  $('mapNote').dataset.note = id;
+  $('mapNote').value = notes[id] || '';
+  $('mapNote').classList.toggle('has', !!notes[id]);
   const i = listIds.indexOf(id);
   $('mapPos').textContent = i >= 0 ? `${i + 1} of ${listIds.length}` : '';
   $('mapPrev').disabled = i <= 0; $('mapNext').disabled = i < 0 || i >= listIds.length - 1;

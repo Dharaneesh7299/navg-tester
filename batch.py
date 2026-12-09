@@ -382,8 +382,34 @@ def load_job(jobs_dir, job_id):
 
 
 def delete_job(jobs_dir, job_id):
-    for suffix in (".json", ".meta.json"):
+    for suffix in (".json", ".meta.json", ".notes.json"):
         (Path(jobs_dir) / f"{Path(job_id).name}{suffix}").unlink(missing_ok=True)
+
+
+# ---------- notes per quote (local/batches/<id>.notes.json: {route id: note}) ----------
+
+def load_notes(jobs_dir, job_id):
+    f = Path(jobs_dir) / f"{Path(job_id).name}.notes.json"
+    try:
+        return json.loads(f.read_text()) if f.exists() else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_note(jobs_dir, job_id, rid, note):
+    """Set (or, with an empty note, remove) one quote's note; returns every note of the job."""
+    notes = load_notes(jobs_dir, job_id)
+    note = (note or "").strip()
+    if note:
+        notes[str(rid)] = note
+    else:
+        notes.pop(str(rid), None)
+    d = Path(jobs_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / f"{Path(job_id).name}.notes.json.tmp"
+    tmp.write_text(json.dumps(notes, ensure_ascii=False, indent=1))
+    tmp.replace(d / f"{Path(job_id).name}.notes.json")
+    return notes
 
 
 def _pct(n, d):
