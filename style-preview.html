@@ -1,0 +1,107 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>SDK map style: before / after</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+  body { margin: 0; font: 13px system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+  #bar { padding: 6px 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid #ddd; }
+  #bar input[type=password] { width: 360px; }
+  #maps { flex: 1; display: flex; }
+  .pane { flex: 1; position: relative; }
+  .pane + .pane { border-left: 2px solid #333; }
+  .tag { position: absolute; top: 8px; left: 8px; z-index: 2; background: #fff; padding: 3px 8px; border-radius: 4px;
+         box-shadow: 0 1px 3px rgba(0,0,0,.3); font-weight: 600; }
+  .map { position: absolute; inset: 0; }
+  #msg { color: #b00; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <b>SDK map style</b>
+  <label>Tiles URL (PMTiles, kept only in this browser):
+    <input id="url" type="password" placeholder="https://…/….pmtiles?…" autocomplete="off"></label>
+  <button id="load">Load</button>
+  <label>Go to:
+    <select id="place">
+      <option value="77.5946,12.9716,15">MG Road</option>
+      <option value="77.6101,12.9352,15">Koramangala</option>
+      <option value="77.6309,12.9784,15.5">Indiranagar 100 ft Rd</option>
+      <option value="77.6033,12.9767,16.5">Nanjappa Circle (zoomed)</option>
+      <option value="77.6412,13.0098,14">KR Puram / ORR</option>
+      <option value="77.6600,12.8450,14">Electronic City flyover</option>
+      <option value="77.5946,12.9716,11">Bangalore (city view)</option>
+    </select></label>
+  <label><input id="tilt" type="checkbox"> driving tilt</label>
+  <span id="msg"></span>
+</div>
+<div id="maps">
+  <div class="pane"><div class="tag">Before (current)</div><div id="a" class="map"></div></div>
+  <div class="pane"><div class="tag">After (new)</div><div id="b" class="map"></div></div>
+</div>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/pmtiles@3.2.1/dist/pmtiles.js"></script>
+<script>
+// Reads the SDK's style.json (after) and the saved original (before) from the local test server, and draws both
+// on the same tiles. The tiles URL never goes to the local server: the browser fetches the tiles itself.
+const protocol = new pmtiles.Protocol();
+maplibregl.addProtocol('pmtiles', protocol.tile);
+
+// The phone draws labels with its own fonts (font-faces); in the browser use OpenFreeMap's Noto glyphs instead.
+const GLYPHS = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
+const FONT = { 'NotoSans-Regular': 'Noto Sans Regular', 'NotoSans-Bold': 'Noto Sans Bold', 'NotoSans-Italic': 'Noto Sans Italic' };
+
+const urlBox = document.getElementById('url');
+urlBox.value = localStorage.getItem('sdkTilesUrl') || '';
+let maps = [];
+
+async function styleFor(name, tilesUrl) {
+  const s = await (await fetch('/style/' + name, { cache: 'no-store' })).json();
+  s.sources.openmaptiles.url = 'pmtiles://' + tilesUrl;
+  s.sprite = location.origin + '/style/ofm';
+  s.glyphs = GLYPHS;
+  for (const l of s.layers) {
+    const f = l.layout && l.layout['text-font'];
+    if (Array.isArray(f)) l.layout['text-font'] = f.map(x => FONT[x] || x);
+  }
+  return s;
+}
+
+async function load() {
+  const tilesUrl = urlBox.value.trim();
+  const msg = document.getElementById('msg');
+  msg.textContent = '';
+  if (!tilesUrl) { msg.textContent = 'Paste the tiles URL first.'; return; }
+  localStorage.setItem('sdkTilesUrl', tilesUrl);
+  maps.forEach(m => m.remove());
+  const [lng, lat, z] = document.getElementById('place').value.split(',').map(Number);
+  const view = { center: [lng, lat], zoom: z, pitch: document.getElementById('tilt').checked ? 55 : 0 };
+  try {
+    const [before, after] = await Promise.all([styleFor('before.json', tilesUrl), styleFor('after.json', tilesUrl)]);
+    maps = [new maplibregl.Map({ container: 'a', style: before, ...view }),
+            new maplibregl.Map({ container: 'b', style: after, ...view })];
+  } catch (e) { msg.textContent = 'Could not load: ' + e.message; return; }
+  maps.forEach(m => m.on('error', e => { msg.textContent = (e.error && e.error.message || 'map error').replace(/https?:\/\/\S+/g, '[url]'); }));
+  // keep the two maps on the same view
+  let syncing = false;
+  maps.forEach((m, i) => m.on('move', () => {
+    if (syncing) return;
+    syncing = true;
+    const o = maps[1 - i];
+    o.jumpTo({ center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() });
+    syncing = false;
+  }));
+}
+
+document.getElementById('load').onclick = load;
+document.getElementById('place').onchange = () => {
+  if (!maps.length) return;
+  const [lng, lat, z] = document.getElementById('place').value.split(',').map(Number);
+  maps[0].jumpTo({ center: [lng, lat], zoom: z });
+};
+document.getElementById('tilt').onchange = e => maps.length && maps[0].jumpTo({ pitch: e.target.checked ? 55 : 0 });
+if (urlBox.value) load();
+</script>
+</body>
+</html>

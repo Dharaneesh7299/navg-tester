@@ -17,6 +17,8 @@ Every selected version (match_guided.py) runs on the same quote; the page draws 
 differences.
 """
 import json
+import math
+import re
 import urllib.error
 import urllib.parse
 import os
@@ -33,6 +35,8 @@ import match_guided as proto
 HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("PORT", 8765))
 OSRM = "http://localhost:5002"
+# the snapping view can use any of the local graphs: stock (../osrm-south-india), Disha's profile and Disha's permissive one (../osrm-disha)
+SNAP_OSRMS = {"5002": OSRM, "5003": "http://localhost:5003", "5004": "http://localhost:5004", "5005": "http://localhost:5005"}
 DRIVER_API = "http://localhost:8016/ui"
 NEWMAN = shutil.which("newman") or "/nix/store/i2j8kprj4lda9ga6bqxyy3xgfyxk8y6f-newman-6.2.2/bin/newman"
 PSQL = "/nix/store/41q49skpd13xz917lymq2fnb4mdsympi-postgresql-14.24/bin/psql"
@@ -192,7 +196,48 @@ def _restricted_pbf():
     return RESTRICTED_PBF
 
 
+# Opening trips one after another re-read the whole job file (30-50 MB) and re-ran /match for the points layer
+# every time. Saved jobs are kept in memory (until their file changes), and each trip's details, /match points and
+# restricted roads are remembered, so a trip opened again (or the next one in the same job) shows at once.
+_JOB_CACHE = {}          # job id -> (file mtime, job)
+_RESULT_CACHE = {}       # (kind, key...) -> result
+_RESULT_CACHE_MAX = 400
+
+
+def cached_job(job_id):
+    """A saved job, read from disk only when it changed since the last read. Callers must not modify it."""
+    f = JOBS_DIR / f"{Path(job_id).name}.json"
+    mtime = f.stat().st_mtime if f.exists() else None
+    hit = _JOB_CACHE.get(job_id)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    full = batch.load_job(JOBS_DIR, job_id)
+    _JOB_CACHE[job_id] = (f.stat().st_mtime if f.exists() else mtime, full)
+    return full
+
+
+def remembered(key, compute):
+    """compute() once per key; the oldest results are forgotten past _RESULT_CACHE_MAX."""
+    if key in _RESULT_CACHE:
+        return _RESULT_CACHE[key]
+    value = compute()
+    if len(_RESULT_CACHE) >= _RESULT_CACHE_MAX:
+        _RESULT_CACHE.pop(next(iter(_RESULT_CACHE)))
+    _RESULT_CACHE[key] = value
+    return value
+
+
+def _points_key(points):
+    return hash(tuple(tuple(round(c, 6) for c in p) for p in points))
+
+
 def restricted_get(req):
+    lines = [l for l in req.get("lines") or [] if len(l) > 1]
+    key = ("restricted", float(req.get("near") or 25), tuple(_points_key(l) for l in lines))
+    return remembered(key, lambda: _restricted_get(req))
+
+
+def _restricted_get(req):
     """Roads near the given lines that a car may not (or only conditionally) use, per the local OSM file: private /
     no / destination access, under construction, time rules; and gates/bollards. Only within `near` m of the lines."""
     lines = [l for l in req.get("lines") or [] if len(l) > 1]
@@ -262,17 +307,27 @@ def restricted_get(req):
 
 
 def snap_get(req):
+    key = ("snap", str(req.get("osrm") or "5002"), float(req.get("radius") or 40), bool(req.get("direction")),
+           _points_key(req.get("points") or []))
+    return remembered(key, lambda: _snap_get(req))
+
+
+def _snap_get(req):
     """Where /match places each of Google's points, with Disha's match-all settings (radius, one leg, tidy off).
     The snapping itself comes from a call WITHOUT the one-leg rule, so it is shown even when that call fails."""
     pts = [tuple(p) for p in req["points"]]
     radius = float(req.get("radius") or 40)
+    osrm = SNAP_OSRMS.get(str(req.get("osrm") or "5002"), OSRM)
     path = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in pts)
     base = {"gaps": "ignore", "tidy": "false", "radiuses": ";".join(f"{radius:.0f}" for _ in pts)}
+    headings = google_headings(pts) if req.get("direction") else None
+    if headings:
+        base["bearings"] = ";".join("" if h is None else f"{h[0]},{h[1]}" for h in headings)
 
     def call(params):
-        url = f"{OSRM}/match/v1/driving/{path}?" + urllib.parse.urlencode({**base, **params})
+        url = f"{osrm}/match/v1/driving/{path}?" + urllib.parse.urlencode({**base, **params})
         try:
-            with urllib.request.urlopen(url, timeout=60) as r:
+            with urllib.request.urlopen(url, timeout=180) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
             return json.load(e)
@@ -281,17 +336,54 @@ def snap_get(req):
     free = call({"overview": "full", "geometries": "geojson"})
     along = proto.cumulative(pts)
     tps = []
-    for i, t in enumerate(free.get("tracepoints") or [None] * len(pts)):
+    # where each point went in the call whose route is drawn (one leg); the free call only when that one failed
+    placed = one if one.get("code") == "Ok" else free
+    for i, t in enumerate(placed.get("tracepoints") or [None] * len(pts)):
         tps.append({"i": i, "p": list(pts[i]), "along": round(along[i]),
                     "snap": None if t is None else [t["location"][1], t["location"][0]],
                     "dist": None if t is None else round(t["distance"]), "road": None if t is None else t.get("name") or "",
-                    "piece": None if t is None else t.get("matchings_index")})
+                    "piece": None if t is None else t.get("matchings_index"),
+                    "heading": None if not headings or headings[i] is None else list(headings[i])})
     def summary(b):
         ms = b.get("matchings") or []
         return {"code": b.get("code"), "message": b.get("message", ""), "pieces": len(ms),
                 "confidence": [round(m["confidence"], 3) for m in ms], "distance": [round(m["distance"]) for m in ms],
                 "lines": [[[c[1], c[0]] for c in m["geometry"]["coordinates"]] for m in ms]}
-    return {"radius": radius, "oneLeg": summary(one), "free": summary(free), "points": tps}
+    return {"radius": radius, "direction": bool(headings), "oneLeg": summary(one), "free": summary(free), "points": tps}
+
+
+def google_headings(pts, reach=25):
+    """Google's direction of travel at each point, for /match's `bearings`: (bearing, ± range) or None for no limit.
+    Measured over Google's line from `reach` m before to `reach` m after the point, so one sideways point does not
+    set its own heading; ±45°, ±90° where the line turns 40–100° there, no limit at sharper turns (U-turns)."""
+    if len(pts) < 2:
+        return [None] * len(pts)
+    cum = proto.cumulative(pts)
+
+    def at(m):
+        m = max(0.0, min(cum[-1], m))
+        for i in range(1, len(pts)):
+            if cum[i] >= m:
+                seg = cum[i] - cum[i - 1]
+                t = 0 if seg == 0 else (m - cum[i - 1]) / seg
+                return (pts[i - 1][0] + t * (pts[i][0] - pts[i - 1][0]), pts[i - 1][1] + t * (pts[i][1] - pts[i - 1][1]))
+        return pts[-1]
+
+    def bearing(a, b):
+        return math.degrees(math.atan2((b[1] - a[1]) * math.cos(math.radians(a[0])), b[0] - a[0])) % 360
+
+    def gap(x, y):
+        return abs((x - y + 180) % 360 - 180)
+
+    out = []
+    for i, p in enumerate(pts):
+        a, c = at(cum[i] - reach), at(cum[i] + reach)
+        if proto.meters_between(a, c) < 20:
+            out.append(None)
+            continue
+        turn = gap(bearing(a, p), bearing(p, c)) if proto.meters_between(a, p) > 5 and proto.meters_between(p, c) > 5 else 0
+        out.append(None if turn > 100 else (round(bearing(a, c)), 45 if turn <= 40 else 90))
+    return out
 
 
 def batch_import(req):
@@ -319,19 +411,28 @@ def job_get(req):
     job = JOB["job"]
     if job and job.id == req.get("id") and (job.state == "running" or not (JOBS_DIR / f"{job.id}.json").exists()):
         return job.status(rows=True)
-    full = batch.load_job(JOBS_DIR, req["id"])
-    full["rows"] = [{k: v for k, v in r.items() if k != "geo"} for r in full["rows"]]
-    return full
+    full = cached_job(req["id"])
+    return {**full, "rows": [{k: v for k, v in r.items() if k != "geo"} for r in full["rows"]]}
 
 
 def route_get(req):
+    job = JOB["job"]
+    if job and job.id == req.get("job"):
+        return _route_get(req)
+    f = JOBS_DIR / f"{Path(req['job']).name}.json"
+    mtime = f.stat().st_mtime if f.exists() else None
+    return remembered(("route", req["job"], req["id"], mtime), lambda: _route_get(req))
+
+
+def _route_get(req):
     """One route of a job, with its lines (Google, plain, every version's output / refused route / guide points)."""
     job = JOB["job"]
     if job and job.id == req.get("job"):
         row, info = job.geo(req["id"]), job.status()
     else:
-        info = batch.load_job(JOBS_DIR, req["job"])
+        info = cached_job(req["job"])
         row = next((r for r in info["rows"] if r["id"] == req["id"]), None)
+        row = json.loads(json.dumps(row)) if row else None   # a copy: the extras below must not change the cached job
     if not row:
         raise RuntimeError(f"route {req['id']} is not in job {req.get('job')}")
     explain_dropped(row, info)
@@ -447,10 +548,13 @@ def run(req):
     return out
 
 
+SDK_MAP = HERE.parent / "in-app-navigation-sdk.off" / "android-sdk" / "navigation" / "src" / "main" / "assets" / "map"
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
-        pages = {"/": "test-ui.html", "/index.html": "test-ui.html", "/batch": "batch.html"}
+        pages = {"/": "test-ui.html", "/index.html": "test-ui.html", "/batch": "batch.html", "/style": "style-preview.html"}
         if path in pages:
             body = (HERE / pages[path]).read_bytes()
             self.send_response(200)
@@ -458,9 +562,22 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if path.startswith("/style/"):        # map style preview: SDK style (now / before) and its icons
+            return self.style_file(path[len("/style/"):])
         if path == "/api/jobs":
             return self.reply({"ok": True, **jobs_list()})
         self.send_error(404)
+
+    def style_file(self, name):
+        files = {"after.json": SDK_MAP / "style.json", "before.json": HERE / "local" / "style.before.json"}
+        f = files.get(name) or (SDK_MAP / "sprites" / name if re.fullmatch(r"ofm(@2x)?\.(json|png)", name) else None)
+        if not f or not f.exists():
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png" if name.endswith(".png") else "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(f.read_bytes())
 
     def do_POST(self):
         handlers = {"/run": run, "/batch/start": batch_start, "/batch/import": batch_import, "/api/snap": snap_get, "/api/restricted": restricted_get, "/batch/stop": lambda r: (JOB["job"] and JOB["job"].stop()) or {},

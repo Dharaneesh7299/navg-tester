@@ -459,8 +459,11 @@ def summarise(rows, versions):
         return {"n": n, "correct": _pct(ok, n), "exact": _pct(exact, n),
                 "offMedian": _q(off, .5), "offP90": _q(off, .9)}
 
-    out["plain"] = block([(r["plain"], r["allowedOff"]) for r in used])
-    diverging = [r for r in used if not is_ok(r["plain"], r["allowedOff"])]
+    # an imported job without its own plain route only knows it where some logic fell back: score plain on those
+    known = [r for r in used if not r["plain"].get("unknown")]
+    out["plain"] = block([(r["plain"], r["allowedOff"]) for r in known])
+    out["plainKnown"] = len(known)
+    diverging = [r for r in known if not is_ok(r["plain"], r["allowedOff"])]
     out["plainWrong"] = len(diverging)
     for v in versions:
         pairs = [(r["versions"][v], r["allowedOff"]) for r in used if v in r["versions"]]
@@ -474,7 +477,7 @@ def summarise(rows, versions):
         fixed = [(r["versions"][v], r["allowedOff"]) for r in diverging if v in r["versions"]]
         fb = block(fixed)
         # trips the plain route got right but this version got wrong
-        broke = sum(1 for r in used if v in r["versions"] and r not in diverging and not is_ok(r["versions"][v], r["allowedOff"]))
+        broke = sum(1 for r in known if v in r["versions"] and r not in diverging and not is_ok(r["versions"][v], r["allowedOff"]))
         outcomes = {}
         for i in items:
             o = i.get("outcome") or outcome(i)
@@ -491,6 +494,15 @@ def summarise(rows, versions):
 
 
 # ---------- importing a Disha Navigation Testing job ----------
+
+_DISHA_PLAIN_TRACE = {"match-all", "match-splice", "match-splice-enh"}
+
+
+def _spread(items, cap):
+    """Disha's _spread_points: `cap` points evenly across `items`, both ends kept."""
+    n = len(items)
+    return items if cap <= 1 or n <= cap else [items[round(i * (n - 1) / (cap - 1))] for i in range(cap)]
+
 
 def import_disha(texts, name, jobs_dir, extra_share=proto.DEFAULT_EXTRA_SHARE):
     """A job from Disha's own results (GET /api/navsim/jobs/<job>/results, saved as JSON; several pages may be given),
@@ -524,14 +536,18 @@ def import_disha(texts, name, jobs_dir, extra_share=proto.DEFAULT_EXTRA_SHARE):
         row = {"id": search if of <= 1 else f"{search}#{k}", "search": search, "route": k, "of": of, "picked": True,
                "callId": r.get("call_id"), "points": len(quoted), "quote": quote, "ms": 0, "versions": {},
                "geo": {"quoted": [[round(a, 5), round(b, 5)] for a, b in quoted], "plain": [], "versions": {}}}
-        p = strat.get("plain") or {}
-        if not quoted or p.get("distance_m") is None:
-            row["skipped"] = "no Google line or plain route in the Disha row"
+        # a job may not run "plain" itself; any logic that fell back carries the plain route as its answer
+        p = strat.get("plain") or next((x for x in strat.values() if x.get("status") == "ok" and x.get("decision") == "PLAIN"
+                                        and x.get("distance_m") is not None and x.get("polyline")), {})
+        if not quoted:
+            row["skipped"] = "no Google line in the Disha row"
             rows.append(row)
             continue
         row["geo"]["plain"] = [[round(a, 5), round(b, 5)] for a, b in poly(p.get("polyline"))]
         row["allowedOff"] = round(allowed_off(quote, extra_share))
-        row["plain"] = {"distance": round(p["distance_m"]), "quoteOff": _r(p.get("quote_off_m")), "routeOff": _r(p.get("route_off_m"))}
+        row["plain"] = {"distance": None if p.get("distance_m") is None else round(p["distance_m"]),
+                        "quoteOff": _r(p.get("quote_off_m")), "routeOff": _r(p.get("route_off_m")),
+                        "unknown": not p}
         for v, x in strat.items():
             if v == "plain":
                 continue
@@ -548,8 +564,25 @@ def import_disha(texts, name, jobs_dir, extra_share=proto.DEFAULT_EXTRA_SHARE):
                 "guided": None, "allowed": row["allowedOff"], "stretches": 0, "dropped": 0, "droppedWhy": [],
                 "problem": note, "maxRouteUrl": 0, "dishaOverlap": x.get("overlap"), "dishaUturns": x.get("uturns")}
             row["versions"][v]["outcome"] = outcome(row["versions"][v])
+            # newer Disha jobs (results JSON only, not the CSV): the match it rejected, and where the match struggled
+            cand = poly(x.get("candidate_polyline")) if x.get("candidate_polyline") and x.get("decision") != "GUIDED" else []
+            if cand and x.get("candidate_distance_m") is not None:
+                row["versions"][v]["guided"] = round(x["candidate_distance_m"])
+            if x.get("match_confidence") is not None:
+                row["versions"][v]["match"] = {k: x.get(f) for k, f in (
+                    ("confidence", "match_confidence"), ("dropped", "match_dropped"), ("snapMax", "snap_max_m"),
+                    ("snapIdx", "snap_max_idx"), ("altsMax", "alts_max"), ("altsIdx", "alts_max_idx"))}
+                # the indexes count the points Disha SENT; only logics that send Google's own points (cut evenly to 400)
+                # can be mapped back to a place — trim / mingap / rdp send other sets
+                if v in _DISHA_PLAIN_TRACE:
+                    sent = _spread(quoted, 400)
+                    for k in ("snap", "alts"):
+                        i = row["versions"][v]["match"][k + "Idx"]
+                        row["versions"][v]["match"][k + "At"] = ([round(sent[i][0], 5), round(sent[i][1], 5)]
+                                                                 if i is not None and 0 <= i < len(sent) else None)
             row["geo"]["versions"][v] = {
-                "line": [[round(a, 5), round(b, 5)] for a, b in poly(x.get("polyline"))], "refused": [],
+                "line": [[round(a, 5), round(b, 5)] for a, b in poly(x.get("polyline"))],
+                "refused": [[round(a, 5), round(b, 5)] for a, b in cand],
                 "guides": [{"p": [round(g[0], 5), round(g[1], 5)], "road": "", "along": None} for g in x.get("guide_geo") or []]}
         rows.append(score_row(row))
     job_id = time.strftime("%Y%m%d-%H%M%S")

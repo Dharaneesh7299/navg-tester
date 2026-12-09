@@ -236,6 +236,10 @@ const pinIcon = (c, l) => L.divIcon({className: '', iconSize: [26, 26], iconAnch
 // ---------- state ----------
 let job = null;            // the open job (summary + rows, no lines)
 let fVersion = 'any', fCorrect = 'wrong', fUsed = 'all', fPicked = 'all', fReason = 'any', search = '';
+// sort / filter by the driver's route length minus Google's, for the chosen version (or the most extreme version when 'any')
+let fSort = 'default', fMinPct = '';
+const diffM = (x, r) => x && x.distance != null && r.quote ? x.distance - r.quote : null;
+const diffPct = (x, r) => { const d = diffM(x, r); return d == null ? null : 100 * d / r.quote; };
 let tableScroll = 0;   // keeps the sideways position when the list redraws
 let openId = null, focus = null, layers = [], polling = null;
 
@@ -341,7 +345,10 @@ function summaryHtml(s) {
   // the largest /route request: Disha's proxy refuses URLs over 8 KB until its limit is raised
   const size = b => b.maxUrlKb == null ? '' :
     `<div class="small muted" style="margin:-2px 0 4px 0">largest request ${b.maxUrlKb} KB${b.over8kb ? ` · <b>${pc(b.over8kb)} of routes over 8 KB</b>` : ' · none over 8 KB'}</div>`;
-  return bar('<span class="muted">no guide points (plain)</span>', null, s.plain.correct) +
+  const plainLabel = s.plainKnown != null && s.plainKnown < s.used
+    ? `<span class="muted" title="this Disha job did not run plain; it is known only where a logic fell back to it">plain (known on ${s.plainKnown} of ${s.used})</span>`
+    : '<span class="muted">no guide points (plain)</span>';
+  return bar(plainLabel, null, s.plain.correct) +
     vs.map(v => bar(`<b>${v}</b>`, colour[v], s.versions[v].correct, s.versions[v].correct === best, size(s.versions[v]))).join('') +
     `<div class="small muted" style="margin-top:6px">Correct = the route the driver ends up with is within the length allowance
       of Google's distance (longer or shorter). Other roads of about the same length are fine.
@@ -372,6 +379,17 @@ function visibleRows() {
     (fUsed === 'all' || fUsed === routeUsed(x)) &&
     (fReason === 'any' || x.reason === fReason);
   rows = rows.filter(r => vs.some(v => match(r.versions[v], r)));
+  if (fMinPct !== '' && !isNaN(+fMinPct))
+    rows = rows.filter(r => vs.some(v => { const d = diffPct(r.versions[v], r); return d != null && Math.abs(d) >= +fMinPct; }));
+  if (fSort !== 'default') {
+    // the key: metres off Google for the chosen version; with 'any', the most extreme version in that direction
+    const key = r => {
+      const ds = vs.map(v => diffM(r.versions[v], r)).filter(d => d != null);
+      if (!ds.length) return -Infinity;
+      return fSort === 'longer' ? Math.max(...ds) : fSort === 'shorter' ? -Math.min(...ds) : Math.max(...ds.map(Math.abs));
+    };
+    return rows.sort((a, b) => key(b) - key(a));
+  }
   // routes where the versions disagree first, then the longest
   const right = r => job.versions.filter(v => ok(r.versions[v], r.allowedOff)).length;
   const mixed = r => { const k = right(r); return k > 0 && k < job.versions.length ? 1 : 0; };
@@ -388,7 +406,14 @@ function renderPanel() {
         ` · driver's route ${x.lengthOff >= 0 ? '+' : ''}${n(x.lengthOff)} m vs Google (max ±${n(r.allowedOff)})` +
         (x.why ? ` → WRONG: ${x.why}` : ' → correct') +
         ` · on other roads: ${n(off(x))} m (info only)` + (x.problem ? ` · ${x.problem}` : ''))}">
-      <div class="m">${n(built(x))}</div><div class="tag ${used(x) ? 'used' : 'plainused'}">${used(x) ? 'guided' : 'plain · ' + esc(issue(x))}</div></td>`;
+      <div class="m">${n(built(x))}</div><div class="tag ${used(x) ? 'used' : 'plainused'}">${used(x) ? 'guided' : 'plain · ' + esc(issue(x))}</div>${diffTag(x, r)}</td>`;
+  // driver's route minus Google: red beyond the allowance, grey within it
+  function diffTag(x, r) {
+    const d = diffM(x, r);
+    if (d == null) return '';
+    const big = Math.abs(d) > r.allowedOff, sign = d > 0 ? '+' : d < 0 ? '−' : '±';
+    return `<div class="small" style="color:${big ? 'var(--badink)' : 'var(--muted)'}" title="driver's route − Google, allowed ±${n(r.allowedOff)} m">${sign}${n(Math.abs(d))} m · ${sign}${Math.abs(diffPct(x, r)).toFixed(1)} %</div>`;
+  }
   const table = rows.length ? `<table id="routes"><thead><tr><th>route</th><th class="rt">Google m</th><th class="rt">plain m</th>
         ${vs.map(v => `<th class="rt">${sw(colour[v])} ${v}</th>`).join('')}</tr></thead><tbody>` +
     rows.slice(0, 600).map(r => `<tr data-id="${esc(r.id)}" class="${r.id === openId ? 'sel' : ''}">
@@ -423,14 +448,17 @@ function renderPanel() {
         <label>Reason<select id="fReason"><option value="any">any</option>${reasonOptions()}</select></label>
         <label>Google route<select id="fPicked"><option value="all">all</option><option value="picked">kept by the rider app</option></select></label>
         <label>Search<input type="search" id="fSearch" placeholder="id or Disha call id" value="${esc(search)}"></label>
+        <label title="the driver's route length minus Google's, for the version chosen above (with 'any': the most extreme version)">Sort by length vs Google<select id="fSort">
+          <option value="default">default</option><option value="longer">longer than Google, most first</option>
+          <option value="shorter">shorter than Google, most first</option><option value="abs">biggest difference either way</option></select></label>
+        <label title="only routes whose length differs from Google's by at least this many percent (longer or shorter)">Differs from Google by ≥ %<input type="number" id="fMinPct" min="0" step="0.5" placeholder="any" value="${esc(fMinPct)}"></label>
       </div>
       <div class="quick"><span class="small muted">quick:</span>
         <button id="qFailed" title="every route where this version was not used and the driver got plain, correct or not">all failures${fVersion === 'any' ? '' : ' of ' + esc(fVersion)}</button>
         <button id="qWrong" title="routes the driver ends up with that are off Google's length">wrong routes</button>
         <button id="qAll" title="clear the filters">everything</button></div>
       <div class="small muted maptoggles">
-        <label><input type="checkbox" id="restrictOn"> private / restricted roads</label>
-        <label><input type="checkbox" id="snapOn"> /match points, radius</label><input id="snapRadius" type="number" value="40" min="5" max="200"> m</div>
+        <label><input type="checkbox" id="restrictOn"> private / restricted roads</label></div>
       ${vs.length > 2 ? `<div class="scrollhint">${vs.length} versions · scroll sideways for all →</div>` : ''}
       <div class="tablewrap" id="tablewrap">${table}</div>
     </div>`;
@@ -440,15 +468,15 @@ function renderPanel() {
   $('fUsed').onchange = e => { fUsed = e.target.value; renderPanel(); };
   $('fPicked').onchange = e => { fPicked = e.target.value; renderPanel(); };
   $('fReason').value = fReason;
+  $('fSort').value = fSort;
+  $('fSort').onchange = e => { fSort = e.target.value; renderPanel(); };
+  $('fMinPct').onchange = e => { fMinPct = e.target.value.trim(); renderPanel(); };
   $('fReason').onchange = e => { fReason = e.target.value; renderPanel(); };
   $('qFailed').onclick = () => { fCorrect = 'all'; fUsed = 'issue'; fReason = 'any'; renderPanel(); };
   $('qWrong').onclick = () => { fCorrect = 'wrong'; fUsed = 'all'; fReason = 'any'; renderPanel(); };
-  $('qAll').onclick = () => { fCorrect = 'all'; fUsed = 'all'; fReason = 'any'; renderPanel(); };
+  $('qAll').onclick = () => { fCorrect = 'all'; fUsed = 'all'; fReason = 'any'; fSort = 'default'; fMinPct = ''; renderPanel(); };
   $('restrictOn').checked = localStorage.restrictOn !== '0';
   $('restrictOn').onchange = e => { localStorage.restrictOn = e.target.checked ? '1' : '0'; if (openId) openRoute(openId, focus); };
-  $('snapOn').checked = localStorage.snapOn === '1'; $('snapRadius').value = localStorage.snapRadius || 40;
-  $('snapOn').onchange = e => { localStorage.snapOn = e.target.checked ? '1' : '0'; if (openId) openRoute(openId, focus); };
-  $('snapRadius').onchange = e => { localStorage.snapRadius = e.target.value; if (openId && $('snapOn').checked) openRoute(openId, focus); };
   $('fSearch').oninput = e => { search = e.target.value.trim().toLowerCase(); const p = e.target.selectionStart; renderPanel(); $('fSearch').focus(); $('fSearch').setSelectionRange(p, p); };
   const tw = $('tablewrap');
   if (tw) {
@@ -482,47 +510,25 @@ async function openRoute(id, f) {
   openId = id; focus = f;
   markFocus();
   const d = await post('/api/route', {job: job.id, id});
+  if (openId !== id) return;
   if (!d.ok) { $('info').hidden = false; $('info').innerHTML = `<div class="warn">${esc(d.error)}</div>`; return; }
-  if (localStorage.snapOn === '1' && d.route.geo && (d.route.geo.quoted || []).length > 1) {
-    const s = await post('/api/snap', {points: d.route.geo.quoted, radius: +(localStorage.snapRadius || 40)});
-    if (openId !== id) return;
-    d.route.snap = s.ok ? s : {error: s.error};
-  }
-  if (localStorage.restrictOn !== '0' && d.route.geo && (d.route.geo.quoted || []).length > 1) {
-    const g = d.route.geo;
-    const x = await post('/api/restricted', {lines: [g.quoted], near: 25});
-    if (openId !== id) return;
-    d.route.restricted = x.ok ? x : {error: x.error};
-  }
-  draw(d.route);
+  const r = d.route, q = (r.geo && r.geo.quoted) || [];
+  // The map shows now; the restricted roads layer is added when it arrives, keeping the view and the layer ticks.
+  const wantRestricted = localStorage.restrictOn !== '0' && q.length > 1;
+  r.pending = {restricted: wantRestricted};
+  draw(r);
   const tr = document.querySelector(`#routes tr[data-id="${CSS.escape(id)}"]`);
   if (tr) tr.scrollIntoView({block: 'nearest'});
+  const redraw = () => {
+    if (openId !== id) return;
+    const keep = {};
+    layers.forEach((l, i) => { const b = document.querySelector(`#legend input[data-i="${i}"]`); keep[l.label] = b ? b.checked : l.on; });
+    draw(r, keep);
+  };
+  if (wantRestricted) post('/api/restricted', {lines: [q], near: 25})
+    .then(x => { r.restricted = x.ok ? x : {error: x.error}; r.pending.restricted = false; redraw(); });
 }
 
-// /match's view of Google's points: a tick from each point to where it was placed (green ≤ 15 m, orange ≤ radius,
-// red beyond), a red ring where it could not be placed, and the matched line(s) of the one-leg call
-function drawSnap(sn, add) {
-  if (sn.error) return add('snap', `<span class="warn">/match snapping failed: ${esc(sn.error)}</span>`, L.layerGroup(), false);
-  const o = sn.oneLeg, f = sn.free, pts = sn.points;
-  const col = p => p.snap == null ? '#d62728' : p.dist <= 15 ? '#2ca02c' : p.dist <= sn.radius ? '#ff7f0e' : '#d62728';
-  const tip = p => `Google point ${p.i} · ${n(p.along)} m along · ` + (p.snap == null ? '<b>not placed</b>'
-    : `placed ${p.dist} m away${p.road ? ' on ' + esc(p.road) : ''}${f.pieces > 1 ? ` · piece ${p.piece + 1}` : ''}`);
-  const marks = pts.map(p => p.snap == null
-    ? L.circleMarker(p.p, {radius: 6, color: '#d62728', weight: 3, fill: false}).bindTooltip(tip(p))
-    : L.layerGroup([L.polyline([p.p, p.snap], {color: col(p), weight: 2}),
-        L.circleMarker(p.snap, {radius: 3, color: col(p), weight: 1, fillOpacity: 1}).bindTooltip(tip(p))]));
-  const bad = pts.filter(p => p.snap == null).length, far = pts.filter(p => p.snap != null && p.dist > 15).length;
-  const head = o.code === 'Ok'
-    ? `one-leg /match: confidence <b>${o.confidence.join(', ')}</b> · ${n(o.distance[0])} m${o.pieces > 1 ? ` · ${o.pieces} pieces` : ''}`
-    : `one-leg /match <b>failed</b>: ${esc(o.message || o.code)}`;
-  add('snap', `<b>/match</b> (radius ${sn.radius} m) ${head}<br><span class="small">${pts.length} points: ${bad} not placed (red ring) ·
-    ${far} placed over 15 m away · ${f.pieces > 1 ? `without the one-leg rule it splits into ${f.pieces} pieces` : 'no split'}</span>`,
-    L.layerGroup(marks), true);
-  if (o.code === 'Ok')
-    add('snap', `${sw('#17becf')} matched route (one leg)`, L.layerGroup(o.lines.map(l => L.polyline(l, {color: '#17becf', weight: 4, opacity: .9}))), true);
-}
-
-// roads a car may not use per OSM (the local map file OSRM was built from), only where Google's route runs (25 m)
 const RESTRICT = {private: ['#e7298a', 'private / no access'], destination: ['#c994c7', 'destination / customers only'],
   construction: ['#ff7f00', 'under construction'], conditional: ['#a6761d', 'time / conditional rule']};
 function drawRestricted(x, add) {
@@ -565,18 +571,23 @@ function minimisable(el, key, name) {
   set();
 }
 
-function draw(r) {
+// `keep` (label → ticked) redraws the same trip with more layers: the view and the ticks stay as they were
+function draw(r, keep) {
   clearMap();
   $('hint').hidden = true;
   const g = r.geo || {versions: {}};
   if (!g.quoted || g.quoted.length < 2) { $('info').hidden = false; $('info').innerHTML = `<b>${esc(r.id)}</b><div class="warn">${esc(r.skipped || 'no lines saved for this route')}</div>`; return; }
-  const add = (group, label, layer, on) => layers.push({group, label, layer, on});
+  const add = (group, label, layer, on) => layers.push({group, label, layer, on: keep && label in keep ? keep[label] : on});
   // what a click shows: a version → Google + that version; plain → Google + plain; the id → everything
   const show = grp => focus == null ? (grp !== 'plain' || true) : grp === focus || grp === 'google' || (grp === 'plain' && focus === 'plain');
   const src = g.quoted[0], dst = g.quoted[g.quoted.length - 1];
   add('google', `${sw('var(--google)')} <b>Google</b> ${n(r.quote)} m${r.of > 1 ? ` · route ${r.route}/${r.of}` : ''}`,
       L.layerGroup([L.polyline(g.quoted, {color: getComputedStyle(document.documentElement).getPropertyValue('--google'), weight: 7, opacity: .55}),
                     L.marker(src, {icon: pinIcon('#12a150', 'A')}), L.marker(dst, {icon: pinIcon('#d93a3a', 'B')})]), true);
+  // Google's own points (the quoted polyline's vertices), numbered like the match-points layer
+  add('google', `<span style="color:#e8710a">●</span> Google's points (${g.quoted.length})`,
+      L.layerGroup(g.quoted.map((p, i) => L.circleMarker(p, {radius: 3.5, color: '#e8710a', weight: 1.5, fillColor: '#fff', fillOpacity: 1})
+        .bindTooltip(`Google point G${i}`))), true);
   add('plain', `${sw('var(--plain)')} plain OSRM ${n(r.plain && r.plain.distance)} m`, L.polyline(g.plain || [], {color: '#2ca02c', weight: 5, opacity: .7, dashArray: '1 8', lineCap: 'round'}), show('plain') && (focus === 'plain' || focus == null));
   job.versions.forEach(v => {
     const gv = g.versions[v], rv = r.versions[v];
@@ -608,11 +619,22 @@ function draw(r) {
     }
     if ((rv.droppedWhy || []).length)
       add(v, `<span class="small" style="color:var(--badink)">${v} skipped ${rv.droppedWhy.map(d => d.from == null ? esc(d.why) : `${n(d.from)}–${n(d.to)} m of Google: ${esc(d.why)}`).join('; ')}</span>`, L.layerGroup(), false);
+    // Disha's own view of the match (results JSON imports): the point that had to move furthest to reach a road,
+    // and the point with the most candidate roads
+    const mt = rv.match;
+    if (mt && (mt.snapAt || mt.altsAt)) {
+      const mk = (at, col, txt) => L.circleMarker(at, {radius: 9, color: col, weight: 3, fillOpacity: .15}).bindTooltip(txt);
+      const ms = [];
+      if (mt.snapAt) ms.push(mk(mt.snapAt, '#d62728', `${v}: worst-placed point #${mt.snapIdx}, moved ${n(mt.snapMax)} m to reach a road`));
+      if (mt.altsAt) ms.push(mk(mt.altsAt, '#9467bd', `${v}: most ambiguous point #${mt.altsIdx}, ${mt.altsMax} candidate roads`));
+      add(v, `${sw(c)} ${v} match: <span style="color:#d62728">◯ worst point ${n(mt.snapMax)} m</span> · <span style="color:#9467bd">◯ ${mt.altsMax} candidate roads</span>`,
+        L.layerGroup(ms), show(v) && !used(rv));
+    }
     if (gv.guides.length)
       add(v, `${sw(c)} ${v} guide points (${gv.guides.length})`, pts, focus === v || (!used(rv) && show(v) && focus != null));
   });
   if (r.restricted) drawRestricted(r.restricted, add);
-  if (r.snap) drawSnap(r.snap, add);
+  if (r.pending && r.pending.restricted) add('loading', '<span class="muted">loading restricted roads…</span>', L.layerGroup(), false);
   // legend with toggles; a group's tick switches its items
   const groups = [...new Set(layers.map(l => l.group))];
   $('legend').innerHTML = `<div class="small muted" style="margin-bottom:4px">${focus ? `showing <b>${esc(focus)}</b> · <a href="#" id="showall">show all</a>` : 'all versions'}</div>` +
@@ -632,7 +654,7 @@ function draw(r) {
   apply();
   minimisable($('legend'), 'legend', 'Layers');
   $('legend').hidden = false;
-  map.fitBounds(L.polyline([...g.quoted, ...(g.plain || [])]).getBounds(), {padding: [50, 50]});
+  if (!keep) map.fitBounds(L.polyline([...g.quoted, ...(g.plain || [])]).getBounds(), {padding: [50, 50]});
 
   // what happened, per version
   $('info').innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px"><span>${r.callId
@@ -645,7 +667,10 @@ function draw(r) {
         <td>${n(x.guided != null ? x.guided : x.distance)}</td><td>${n(x.distance)}${x.decision !== 'GUIDED' ? ' <span class="small muted">plain</span>' : ''}</td><td>${x.guides}</td><td>${n(x.osrmMs)}</td></tr>` +
         (x.refusedOff ? `<tr class="small"><td></td><td colspan="5" style="text-align:left;color:var(--muted)">↳ refused guided route: ${n(x.refusedOff.length)} m
           (+${n(x.guided - r.quote)}, max +${n(x.allowed)}), off ${n(x.refusedOff.quoteOff + x.refusedOff.routeOff)} m` +
-          (x.refusedOff.from != null ? `, leaves Google from ${n(x.refusedOff.from)} to ${n(x.refusedOff.to)} m of ${n(x.refusedOff.length)}` : ', follows Google all the way') + `</td></tr>` : ''); }).join('')}
+          (x.refusedOff.from != null ? `, leaves Google from ${n(x.refusedOff.from)} to ${n(x.refusedOff.to)} m of ${n(x.refusedOff.length)}` : ', follows Google all the way') + `</td></tr>` : '') +
+        (x.match ? `<tr class="small"><td></td><td colspan="5" style="text-align:left;color:var(--muted)">↳ Disha match: confidence ${x.match.confidence != null ? x.match.confidence.toFixed(2) : '—'}
+          (needs 0.85) · ${x.match.dropped ?? '—'} points dropped · worst point moved ${n(x.match.snapMax)} m · up to ${x.match.altsMax ?? '—'} candidate roads at one point
+          ${x.match.snapIdx != null && !x.match.snapAt ? '<br>(this logic sends its own set of points, so the worst point cannot be placed on the map)' : ''}</td></tr>` : ''); }).join('')}
     </table>`;
   minimisable($('info'), 'info', 'Route details');
   $('info').hidden = false;
