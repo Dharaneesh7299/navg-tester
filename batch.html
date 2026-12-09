@@ -6,190 +6,217 @@
 <title>Guided route · Batch</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-  :root { --ink: #1d2430; --muted: #5b6575; --line: #dde2ea; --bg: #f4f6f9; --card: #fff;
-          --google: #ff7f0e; --plain: #2ca02c; --ok: #e5f5ec; --okink: #0d6b35; --bad: #fbeaea; --badink: #a32020; --sel: #eaf0ff; }
+  /* the page follows Disha's Navigation Testing page (Run / Jobs / Results); the map is this page's own */
+  :root { --ink: #1a1a2e; --muted: #666; --line: #e0e0e0; --soft: #f0f0f0; --blue: #2563eb;
+          --google: #ff7f0e; --plain: #2ca02c; --ok: #e5f5ec; --okink: #0b6b3a; --bad: #fbeaea; --badink: #b3261e; --sel: #eaf0ff; }
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; font: 13px/1.45 system-ui, -apple-system, sans-serif; color: var(--ink); background: var(--bg); }
-  body { display: grid; grid-template-columns: 320px 1fr 560px; grid-template-rows: 44px 1fr; height: 100vh; }
-  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 0 14px; background: var(--ink); color: #fff; }
-  header b { font-size: 14px; }
-  header a { color: #c9d3e3; text-decoration: none; margin-left: auto; }
-  header a:hover { color: #fff; }
-  aside, section { overflow: auto; padding: 12px; }
-  aside { border-right: 1px solid var(--line); background: var(--bg); }
-  section { border-left: 1px solid var(--line); background: var(--card); }
-  #mapwrap { position: relative; }
-  #map { position: absolute; inset: 0; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
-  h2 { font-size: 13px; margin: 0 0 8px; }
-  h3 { font-size: 12px; margin: 12px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  html, body { height: 100%; margin: 0; font: 13px/1.45 system-ui, -apple-system, sans-serif; color: var(--ink); background: #fafafa; }
+  body { display: flex; flex-direction: column; height: 100vh; }
+  .tabs { display: flex; gap: 4px; align-items: flex-end; padding: 6px 20px 0; border-bottom: 1px solid var(--line); background: #fff; }
+  .tabs .title { font-weight: 700; font-size: 14px; margin-right: 18px; padding-bottom: 12px; }
+  .tabs button { background: transparent; border: none; border-bottom: 2px solid transparent; font: 600 14px system-ui;
+                 color: var(--muted); padding: 10px 14px; cursor: pointer; }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button.active { color: var(--ink); border-bottom-color: var(--blue); }
+  .tabs a { margin-left: auto; padding-bottom: 12px; color: var(--muted); text-decoration: none; }
+  .tabs a:hover { color: var(--blue); }
+  .body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; }
+  .pane[hidden] { display: none; }
+
+  /* shared bits */
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .sub { color: #777; font-size: 11px; }
   .muted { color: var(--muted); }
   .small { font-size: 11px; }
-  .row { display: flex; gap: 6px; align-items: center; margin: 5px 0; }
-  .row > span { flex: none; width: 128px; color: var(--muted); }
-  input[type=number], input[type=text], input[type=search] { flex: 1; min-width: 0; font: 12px ui-monospace, Menlo, monospace;
-         border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
-  input[type=file] { width: 100%; font-size: 12px; }
-  button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 5px 9px; cursor: pointer; }
-  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; width: 100%; padding: 7px; }
-  button:disabled { opacity: .5; cursor: default; }
-  .versions label { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
-  .sw { display: inline-block; width: 14px; height: 4px; border-radius: 2px; vertical-align: middle; }
-  .bar { height: 6px; background: #e8ecf2; border-radius: 3px; overflow: hidden; margin-top: 8px; }
-  .bar div { height: 100%; background: var(--ink); width: 0; transition: width .4s; }
-  .job { cursor: pointer; padding: 8px 10px; }
-  .job:hover { border-color: #b8c3d4; }
-  .job.open { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; }
-  .job .top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
-  .job .del { border: 0; padding: 0 4px; color: var(--muted); background: none; }
-  .job .del:hover { color: var(--badink); }
-  .badge { display: inline-block; padding: 0 6px; border-radius: 4px; font-weight: 600; font-size: 11px; }
-  .badge.ok { background: var(--ok); color: var(--okink); }
-  .badge.bad { background: var(--bad); color: var(--badink); }
-  .badge.run { background: #fff4d6; color: #7a5600; }
-  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-  .chip { font-size: 11px; border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; display: inline-flex; align-items: center; gap: 4px; }
-  .tabs { display: flex; gap: 4px; margin: 8px 0; }
-  .tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
-  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }
-  th, td { padding: 3px 5px; border-bottom: 1px solid #edf0f4; text-align: right; vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--card); }
-  th:first-child, td:first-child { text-align: left; }
-  td.good { background: var(--ok); }
-  td.best { font-weight: 700; color: var(--okink); }
-  #routes tr { cursor: pointer; }
-  #routes tr:hover td { background: #f6f8fb; }
-  #routes tr:hover td.good { background: #d8efe2; }
-  #routes tr.sel td { background: var(--sel); }
-  #routes tr.sel td.good { background: #d3eadc; }
-  #routes td .why { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
-  #routes td.focus { outline: 2px solid var(--ink); outline-offset: -2px; }
-  .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0; }
-  .filters label { display: flex; gap: 4px; align-items: center; }
-  .empty { color: var(--muted); text-align: center; padding: 40px 10px; }
+  .empty { color: #888; font-size: 14px; padding: 24px 0; }
+  .error { color: #dc2626; font-size: 13px; }
   .warn { background: #fff6e0; border: 1px solid #f0d48a; border-radius: 6px; padding: 6px 8px; color: #6b4e00; margin: 6px 0; }
-  /* right panel */
-  section { padding: 0; }
-  .block { padding: 12px 14px; border-bottom: 1px solid var(--line); }
-  .block h3 { margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
-  .title-row { display: flex; align-items: center; gap: 8px; }
-  .title-row h2 { margin: 0; font-size: 15px; }
-  .facts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--muted); }
-  .facts b { color: var(--ink); }
-  .count { background: #eef1f5; color: var(--ink); border-radius: 10px; padding: 0 7px; font-size: 11px; letter-spacing: 0; }
-  .pct { display: grid; grid-template-columns: 170px 1fr 52px; align-items: center; gap: 8px; margin: 4px 0; }
-  .pct-bar { height: 10px; background: #eef1f5; border-radius: 5px; overflow: hidden; }
-  .pct-bar div { height: 100%; border-radius: 5px; }
-  .pct-val { text-align: right; font-variant-numeric: tabular-nums; }
-  .filters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
-  .maptoggles { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 8px; }
-  .maptoggles label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-  .maptoggles input[type=checkbox] { width: auto; margin: 0; }
-  .maptoggles input[type=number] { width: 4.5em !important; padding: 1px 4px; margin-left: -8px; }
-  .quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
-  .quick button { font-size: 12px; padding: 2px 10px; border-radius: 12px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
-  .filters label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); }
-  .filters select, .filters input { font: 12px system-ui; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
-  .legend-line { margin-bottom: 6px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-  .sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
-  .sq.good { background: var(--ok); border: 1px solid #a8d9bb; }
-  .sq.badc { background: var(--bad); border: 1px solid #ecc0c0; }
-  .tablewrap { border: 1px solid var(--line); border-radius: 8px; overflow-x: scroll; max-width: 100%; }
-  /* macOS hides scrollbars until you scroll: keep this one always visible so it is clear the table scrolls */
-  .tablewrap::-webkit-scrollbar { height: 12px; -webkit-appearance: none; }
-  .tablewrap::-webkit-scrollbar-track { background: #eef1f5; }
-  .tablewrap::-webkit-scrollbar-thumb { background: #a9b3c1; border-radius: 6px; border: 2px solid #eef1f5; }
-  .tablewrap::-webkit-scrollbar-thumb:hover { background: #7d8898; }
-  .scrollhint { font-size: 11px; color: var(--muted); text-align: right; margin: 2px 2px 4px; }
-  section { min-width: 0; }                       /* let the panel keep its width; the table scrolls inside it */
-  #routes { width: max-content; min-width: 100%; }
-  /* the route column stays in view while scrolling sideways through the versions */
-  #routes th:first-child, #routes td:first-child { position: sticky; left: 0; z-index: 1; background: #fff;
-    box-shadow: 1px 0 0 var(--line); }
-  #routes th:first-child { background: #f6f8fb; z-index: 2; }
-  #routes tr.sel td:first-child { background: var(--sel); }
-  #routes th { font-size: 11px; background: #f6f8fb; border-bottom: 1px solid var(--line); padding: 6px; }
-  #routes td { padding: 5px 6px; }
-  #routes .rt { text-align: right; }
-  #routes td.v { text-align: right; min-width: 92px; }
-  #routes td.badc { background: #fdf3f3; }
-  #routes .m { font-variant-numeric: tabular-nums; font-weight: 600; }
-  #routes .tag { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
-  #routes .tag.used { color: var(--okink); }
-  #routes .tag.plainused { color: var(--badink); }
-  #routes tr:hover td.badc { background: #f9e4e4; }
-  #routes tr.sel td.badc { background: #f3dede; }
-  /* map overlays */
-  .overlay { position: absolute; z-index: 1000; background: #ffffffee; border: 1px solid var(--line); border-radius: 10px;
+  h4 { margin: 22px 0 6px; font-size: 14px; }
+  .btn { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; font: 500 13px system-ui; background: #eef1f5; color: var(--ink); }
+  .btn-primary { background: var(--blue); color: #fff; }
+  .btn-primary:hover { background: #1d4ed8; }
+  .btn-sm { padding: 4px 10px; font-size: 12px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+  .st-running { background: #dbeafe; color: #1e40af; }
+  .st-done { background: #d1fae5; color: #065f46; }
+  .st-stopped { background: #e5e7eb; color: #4b5563; }
+  .chip { display: inline-block; margin: 1px 3px 1px 0; padding: 1px 5px; border-radius: 3px; background: #eef1f5; color: #3c4043;
+          font: 10px ui-monospace, Menlo, monospace; }
+  .chip-warn { background: #fdf0d5; color: #8a5a00; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  .prog { display: flex; align-items: center; gap: 8px; }
+  .prog-track { flex: 1; min-width: 60px; max-width: 240px; height: 8px; background: #eef0f4; border-radius: 4px; overflow: hidden; }
+  .prog-fill { display: block; height: 100%; background: var(--blue); border-radius: 4px; transition: width .4s; }
+
+  /* tables, as Disha's */
+  .table { width: 100%; border-collapse: collapse; font-size: 13px; background: #fff; font-variant-numeric: tabular-nums; }
+  .table th { text-align: left; padding: 10px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px;
+              border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .table td { padding: 10px; border-bottom: 1px solid var(--soft); vertical-align: top; }
+  .table .lc { text-transform: none; letter-spacing: 0; }
+  .row { cursor: pointer; }
+  .row:hover { background: #f5f8ff; }
+  .row.sel { background: var(--sel); }
+  .head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; }
+  .pager { display: inline-flex; gap: 6px; margin-left: auto; }
+  .pager button { padding: 4px 10px; border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; font-size: 12px; cursor: pointer; }
+  .pager button:disabled { opacity: .4; cursor: default; }
+  .del { border: 0; background: none; color: #999; cursor: pointer; font-size: 14px; }
+  .del:hover { color: var(--badink); }
+
+  /* Run */
+  .runwrap { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
+  .form { width: 460px; max-width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .form h3 { margin: 0; font-size: 14px; }
+  .help { font-size: 12px; color: #555; line-height: 1.5; }
+  .field { display: grid; grid-template-columns: 170px 1fr; gap: 8px; align-items: center; font-size: 13px; color: #333; }
+  .form input[type=number], .form input[type=text] { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font: 13px ui-monospace, Menlo, monospace; min-width: 0; }
+  .form input[type=file] { font-size: 12px; }
+  .versions { display: grid; grid-template-columns: 1fr; gap: 3px; }
+  .versions label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+
+  /* Results: comparison */
+  .stats { display: flex; flex-wrap: wrap; gap: 18px; margin: 8px 0 14px; font-size: 12px; color: #444; }
+  .stats .warnt { color: var(--badink); }
+  .compare th { white-space: nowrap; }
+  .compare .hl { font-weight: 600; font-size: 14px; }
+  .compare tr.best { background: #f1f8f3; }
+  .compare tr.best .hl { color: var(--okink); }
+  .compare th[title] { cursor: help; }
+  .reasons { display: flex; flex-wrap: wrap; gap: 20px; margin: 12px 0 4px; }
+  .reason-block { font-size: 12px; min-width: 220px; }
+  .reason-block ul { margin: 4px 0 0; padding-left: 14px; }
+  .reason-block li { display: flex; justify-content: space-between; gap: 12px; }
+
+  /* Results: quotes */
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 8px 0; font-size: 12px; }
+  .controls label { display: inline-flex; align-items: center; gap: 6px; color: #555; }
+  .controls select, .controls input { padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; background: #fff; }
+  .controls input[type=search] { width: 220px; font-family: ui-monospace, Menlo, monospace; }
+  .controls input[type=number] { width: 70px; }
+  .quotes td.lg { cursor: pointer; white-space: nowrap; }
+  .quotes td.lg:hover { outline: 1px solid #b8c3d4; outline-offset: -1px; }
+  .quotes .bad { color: var(--badink); }
+  .quotes .flag { margin-left: 5px; color: var(--badink); font-size: 11px; }
+  .quotes .lenok { color: #777; }
+  .quotes .lenbad { color: var(--badink); font-weight: 600; }
+  .quotes .id { color: #5f6368; }
+
+  /* the map: this page's own Leaflet map, opened over the results like Disha's map window */
+  #mapModal { position: fixed; inset: 0; z-index: 2000; background: rgba(20, 25, 35, .45); display: flex; align-items: center; justify-content: center; }
+  #mapModal[hidden] { display: none; }
+  .modal { width: 96vw; height: 94vh; background: #fff; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden;
+           box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+  .modal-head { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-bottom: 1px solid #eee; flex-wrap: wrap; }
+  .modal-head .ids { display: flex; flex-direction: column; gap: 1px; }
+  .modal-head .ids b { font-size: 14px; }
+  .modal-head .acts { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .modal-head label { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; color: #555; }
+  .copy { padding: 0; border: 0; background: none; cursor: pointer; color: #5f6368; font: 11px ui-monospace, Menlo, monospace; }
+  .copy:hover { color: var(--blue); text-decoration: underline; }
+  #mapwrap { position: relative; flex: 1; min-height: 0; }
+  #map { position: absolute; inset: 0; }
+  .overlay { position: absolute; z-index: 1000; background: #ffffffee; border: 1px solid #dde2ea; border-radius: 10px;
              box-shadow: 0 4px 14px rgba(20,30,50,.14); padding: 8px 10px; }
-  #legend { top: 10px; right: 10px; max-height: 55%; max-width: 46%; overflow: auto; min-width: 210px; }
-  #legend label { line-height: 1.25; }
-  /* minimise a map box to a small bar */
-  .mintoggle { position: sticky; top: 0; float: right; margin: -4px -4px 0 8px; border: 1px solid var(--line); background: #fff;
+  #legend { top: 10px; right: 10px; max-height: 60%; max-width: 46%; overflow: auto; min-width: 210px; }
+  .mintoggle { position: sticky; top: 0; float: right; margin: -4px -4px 0 8px; border: 1px solid #dde2ea; background: #fff;
                border-radius: 6px; font-size: 12px; padding: 1px 8px; cursor: pointer; z-index: 2; }
   .overlay.min { padding: 4px 6px; min-width: 0; max-height: none; overflow: visible; }
   .overlay.min > :not(.mintoggle) { display: none; }
   .overlay.min .mintoggle { float: none; margin: 0; }
-  #legend label { display: flex; align-items: center; gap: 6px; margin: 2px 0; font-size: 12px; }
+  #legend label { display: flex; align-items: center; gap: 6px; margin: 2px 0; font-size: 12px; line-height: 1.25; }
   #legend label.sub { padding-left: 20px; color: var(--muted); }
-  #legend .grp { border-top: 1px solid var(--line); margin-top: 5px; padding-top: 4px; }
-  #info { left: 10px; bottom: 10px; max-width: 520px; max-height: 40%; overflow: auto; }
-  #info table { font-size: 12px; }
+  #legend .grp { border-top: 1px solid #dde2ea; margin-top: 5px; padding-top: 4px; }
+  #legend .sw { width: 14px; height: 4px; margin: 0; }
+  #info { left: 10px; bottom: 10px; max-width: 560px; max-height: 42%; overflow: auto; }
+  #info table { font-size: 12px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #info th, #info td { padding: 3px 5px; border-bottom: 1px solid #edf0f4; text-align: right; vertical-align: top; }
+  #info th:first-child, #info td:first-child { text-align: left; }
+  #info th { color: var(--muted); font-weight: 600; }
+  #info td.good { background: var(--ok); }
+  #info .sw { width: 14px; height: 4px; margin: 0 2px 0 0; }
   #hint { left: 50%; top: 10px; transform: translateX(-50%); font-size: 12px; color: var(--muted); }
   .pin { width: 26px; height: 26px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #fff;
          box-shadow: 0 1px 4px rgba(0,0,0,.4); display: grid; place-items: center; }
   .pin span { transform: rotate(45deg); color: #fff; font: 700 12px system-ui; }
   .num { color: #fff; border-radius: 50%; width: 18px; height: 18px; font: 10px/18px system-ui; text-align: center; border: 1px solid #fff; }
-  kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #fff; }
+  kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid #dde2ea; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #fff; }
 </style>
 </head>
 <body>
-<header><b>Guided route · Batch</b><span class="muted small" style="color:#c9d3e3">run the versions over many Google routes, then look at each one on the map</span>
-  <a href="/">Single route →</a></header>
+<nav class="tabs">
+  <span class="title">Guided route · Batch</span>
+  <button data-tab="run">Run</button><button data-tab="jobs">Jobs</button><button data-tab="results">Results</button>
+  <a href="/">Single route →</a>
+</nav>
 
-<aside>
-  <details class="card" id="newjob" open>
-    <summary><b>New job</b></summary>
-    <div class="muted small" style="margin:6px 0">An export of Google answers (ClickHouse <code>responsePayload</code>, Metabase .json/.csv,
-      unformatted) or cached quotes. Every Google route (alternatives too) is one test.
-      Real trips: keep files in <code>local/</code>.</div>
-    <input type="file" id="file" accept=".json,.jsonl,.ndjson,.csv,.tsv,.txt">
-    <h3>Versions</h3>
-    <div class="versions" id="versions"></div>
-    <h3>Settings</h3>
-    <div class="row"><span>Only the first N</span><input type="number" id="limit" value="0" title="0 = every route in the file"></div>
-    <div class="row"><span>Routes at once</span><input type="number" id="workers" value="4" title="run in parallel; use 1 for clean timings"></div>
-    <div class="row"><span>/match spacing (m)</span><input type="number" id="spacing" value="40"></div>
-    <div class="row"><span>Max /match points</span><input type="number" id="maxMatch" value="99"></div>
-    <div class="row"><span>Start/end margin (m)</span><input type="number" id="endMargin" value="0" title="v2/v3 only; v1 always 200 (backend)"></div>
-    <div class="row"><span>Length allowance (%)</span><input type="number" id="extraShare" value="5" title="a guided route is rejected if longer than Google's by more than max(50 m, this % of the trip); also the metres off still counted as correct. The backend uses 3 % today."></div>
-    <div class="row"><span>Distance weight</span><input type="number" id="distanceWeight" value="70" title="rider_config.distance_weightage for the city: decides which of Google's routes the rider app keeps (its fare and the navigation quote). 70 is the spec's default; check the real value."></div>
-    <label class="small" style="display:flex;gap:6px;align-items:center;margin:4px 0"><input type="checkbox" id="onlyPicked"> Only the route the rider app keeps (one per search)</label>
-    <div class="row"><span>OSRM</span><input type="text" id="osrm" value="http://localhost:5002"></div>
-    <button class="primary" id="start" style="margin-top:8px">Run job</button>
-    <button id="stop" hidden style="width:100%;margin-top:4px">Stop</button>
-    <div class="bar" id="bar" hidden><div></div></div>
-    <div id="startmsg" class="small muted" style="margin-top:6px"></div>
-    <h3>Import a Disha job</h3>
-    <div class="muted small" style="margin:6px 0">Draws Disha's own routes (its OSRM, nothing re-run here), scored with the length allowance above.
-      Use the job's <b>Download CSV</b> in Disha (or the saved JSON of <code>/api/navsim/jobs/&lt;job&gt;/results</code>, which also has the guide points).</div>
-    <input type="file" id="dishaFiles" accept=".csv,.json" multiple>
-    <button id="importDisha" style="width:100%;margin-top:4px">Import</button>
-    <div id="importmsg" class="small muted" style="margin-top:6px"></div>
-  </details>
+<div class="body">
+  <!-- Run: start a job here, or import a Disha job -->
+  <div class="pane" id="pane-run" hidden>
+    <div class="runwrap">
+      <div class="form">
+        <h3>Run the versions here</h3>
+        <div class="help">An export of Google answers (ClickHouse <code>responsePayload</code>, Metabase .json/.csv, unformatted) or cached quotes.
+          Every Google route (alternatives too) is one test. Real trips: keep files in <code>local/</code>.</div>
+        <input type="file" id="file" accept=".json,.jsonl,.ndjson,.csv,.tsv,.txt">
+        <div><b class="small muted">VERSIONS</b><div class="versions" id="versions"></div></div>
+        <div class="field"><span>Only the first N</span><input type="number" id="limit" value="0" title="0 = every route in the file"></div>
+        <div class="field"><span>Routes at once</span><input type="number" id="workers" value="4" title="run in parallel; use 1 for clean timings"></div>
+        <div class="field"><span>/match spacing (m)</span><input type="number" id="spacing" value="40"></div>
+        <div class="field"><span>Max /match points</span><input type="number" id="maxMatch" value="99"></div>
+        <div class="field"><span>Start/end margin (m)</span><input type="number" id="endMargin" value="0" title="v2/v3 only; v1 always 200 (backend)"></div>
+        <div class="field"><span>Length allowance (%)</span><input type="number" id="extraShare" value="5" title="a guided route is rejected if longer than Google's by more than max(50 m, this % of the trip); also the metres off still counted as correct. The backend uses 3 % today."></div>
+        <div class="field"><span>Distance weight</span><input type="number" id="distanceWeight" value="70" title="rider_config.distance_weightage for the city: decides which of Google's routes the rider app keeps. 70 is the spec's default; check the real value."></div>
+        <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="onlyPicked"> Only the route the rider app keeps (one per search)</label>
+        <div class="field"><span>OSRM</span><input type="text" id="osrm" value="http://localhost:5002"></div>
+        <div style="display:flex;gap:8px"><button class="btn btn-primary" id="start">Run job</button><button class="btn" id="stop" hidden>Stop</button></div>
+        <div id="startmsg" class="small muted"></div>
+      </div>
+      <div class="form">
+        <h3>Import a Disha job</h3>
+        <div class="help">Draws Disha's own routes (its OSRM, nothing re-run here), scored with the length allowance on the left.
+          Use the <b>saved JSON of <code>/api/navsim/jobs/&lt;job&gt;/results</code></b> for loops, deviation and guide points;
+          the job's <b>Download CSV</b> has no loop or deviation columns, so those filters stay off for a CSV import.</div>
+        <input type="file" id="dishaFiles" accept=".csv,.json" multiple>
+        <div><button class="btn btn-primary" id="importDisha">Import</button></div>
+        <div id="importmsg" class="small muted"></div>
+      </div>
+    </div>
+  </div>
 
-  <h3>Jobs</h3>
-  <div id="jobs"><div class="muted small">No jobs yet.</div></div>
-</aside>
+  <!-- Jobs -->
+  <div class="pane" id="pane-jobs" hidden></div>
 
-<div id="mapwrap">
-  <div id="map"></div>
-  <div id="hint" class="overlay">Open a job, then click a route on the right. <kbd>↑</kbd> <kbd>↓</kbd> move between routes.</div>
-  <div id="legend" class="overlay" hidden></div>
-  <div id="info" class="overlay" hidden></div>
+  <!-- Results: the comparison, then the quotes -->
+  <div class="pane" id="pane-results" hidden>
+    <div id="resHead"></div>
+    <div id="resCompare"></div>
+    <div id="resQuotes"></div>
+  </div>
 </div>
 
-<section id="panel"><div class="empty">Pick a job on the left, or start one.</div></section>
+<!-- one quote on the map -->
+<div id="mapModal" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <div class="ids" id="mapIds"></div>
+      <div class="acts">
+        <label><input type="checkbox" id="restrictOn"> private / restricted roads</label>
+        <span class="small muted" id="mapPos"></span>
+        <button class="btn btn-sm" id="mapPrev" title="previous quote (↑)">‹ Prev</button>
+        <button class="btn btn-sm" id="mapNext" title="next quote (↓)">Next ›</button>
+        <button class="btn btn-sm" id="mapClose" title="close (Esc)">✕ Close</button>
+      </div>
+    </div>
+    <div id="mapwrap">
+      <div id="map"></div>
+      <div id="hint" class="overlay">Loading…</div>
+      <div id="legend" class="overlay" hidden></div>
+      <div id="info" class="overlay" hidden></div>
+    </div>
+  </div>
+</div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
@@ -233,51 +260,94 @@ baseMaps['OpenStreetMap'].addTo(map);
 L.control.layers(baseMaps, null, {position: 'bottomright'}).addTo(map);
 const pinIcon = (c, l) => L.divIcon({className: '', iconSize: [26, 26], iconAnchor: [13, 26], html: `<div class="pin" style="background:${c}"><span>${l}</span></div>`});
 
-// ---------- state ----------
-let job = null;            // the open job (summary + rows, no lines)
-let fVersion = 'any', fCorrect = 'wrong', fUsed = 'all', fPicked = 'all', fReason = 'any', search = '';
-// sort / filter by the driver's route length minus Google's, for the chosen version (or the most extreme version when 'any')
-let fSort = 'default', fMinPct = '';
-const diffM = (x, r) => x && x.distance != null && r.quote ? x.distance - r.quote : null;
-const diffPct = (x, r) => { const d = diffM(x, r); return d == null ? null : 100 * d / r.quote; };
-let tableScroll = 0;   // keeps the sideways position when the list redraws
-let openId = null, focus = null, layers = [], polling = null;
 
-// ---------- jobs list ----------
+// ---------- state ----------
+const PAGE = 50, LOOP_MIN = 50;
+let job = null;            // the open job (summary + rows, no lines)
+let jobsList = [], jobsOffset = 0, polling = null;
+// quotes filters, as Disha's Results tab, plus this page's length check
+const F = {q: '', focus: '', sort: '', reason: '', check: '', decision: '', result: '', picked: 'all', minPct: ''};
+let offset = 0, listIds = [];
+let openId = null, focus = null, layers = [];
+
+// ---------- tabs (#run, #jobs, #job/<id>) ----------
+function route() {
+  const h = location.hash.slice(1);
+  const m = /^job\/(.+)$/.exec(h);
+  const tab = m ? 'results' : ['run', 'jobs', 'results'].includes(h) ? h : 'jobs';
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  ['run', 'jobs', 'results'].forEach(t => $('pane-' + t).hidden = t !== tab);
+  if (tab === 'jobs') loadJobs();
+  if (tab === 'results') {
+    const id = m ? decodeURIComponent(m[1]) : job && job.id;
+    if (!id) { $('resHead').innerHTML = '<div class="empty">Pick a job on the Jobs tab.</div>'; $('resCompare').innerHTML = $('resQuotes').innerHTML = ''; return; }
+    if (!job || job.id !== id) openJob(id); else renderResults();
+  }
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  location.hash = b.dataset.tab === 'results' && job ? 'job/' + encodeURIComponent(job.id) : b.dataset.tab;
+});
+window.addEventListener('hashchange', route);
+
+// ---------- jobs ----------
+const stateBadge = j => j.state === 'running' ? `<span class="badge st-running">running ${j.done}/${j.total}</span>`
+  : j.state === 'stopped' ? '<span class="badge st-stopped">stopped</span>' : '<span class="badge st-done">done</span>';
+
 async function loadJobs() {
   const d = await (await fetch('/api/jobs')).json();
-  const jobs = d.jobs || [];
-  $('jobs').innerHTML = jobs.length ? jobs.map(j => {
-    const s = j.summary || {versions: {}};
-    const best = Object.entries(s.versions).sort((a, b) => (b[1].correct ?? -1) - (a[1].correct ?? -1))[0];
-    const state = j.state === 'running' ? `<span class="badge run">running ${j.done}/${j.total}</span>` : j.state === 'stopped' ? '<span class="badge bad">stopped</span>' : '';
-    return `<div class="card job ${job && job.id === j.id ? 'open' : ''}" data-id="${esc(j.id)}">
-      <div class="top"><b>${when(j.id)}</b>${state}<button class="del" title="delete this job" data-del="${esc(j.id)}">✕</button></div>
-      <div class="small muted">${esc(j.source || 'file')} · ${j.total} routes from ${j.searches ?? '?'} searches</div>
-      ${best ? `<div class="small">best: ${sw(colour[best[0]])}<b>${best[0]}</b> ${pc(best[1].correct)} correct · plain ${pc(s.plain && s.plain.correct)}</div>` : ''}
-      <div class="chips">${(j.versions || []).map(v => `<span class="chip">${sw(colour[v])}${v}</span>`).join('')}</div></div>`;
-  }).join('') : '<div class="muted small">No jobs yet.</div>';
-  document.querySelectorAll('.job').forEach(el => el.onclick = e => {
+  jobsList = d.jobs || [];
+  renderJobs();
+  const running = jobsList.find(j => j.state === 'running');
+  $('start').disabled = !!running;
+  $('stop').hidden = !running;
+  clearTimeout(polling);
+  if (running) polling = setTimeout(tick, 2000);
+  return jobsList;
+}
+
+function renderJobs() {
+  const el = $('pane-jobs');
+  if (!jobsList.length) { el.innerHTML = '<div class="empty">No jobs yet. Start one on the Run tab.</div>'; return; }
+  const total = jobsList.length, to = Math.min(jobsOffset + PAGE, total);
+  el.innerHTML = `<div class="head"><strong>Batch jobs</strong><span class="mono">${jobsOffset + 1}–${to} of ${total}</span>
+      <span class="pager"><button id="jPrev" ${jobsOffset === 0 ? 'disabled' : ''}>‹ Prev</button><button id="jNext" ${to >= total ? 'disabled' : ''}>Next ›</button></span></div>
+    <table class="table"><thead><tr><th>Status</th><th>Created</th><th>Source</th><th>Logics</th><th>Graph</th><th>Allowance</th>
+      <th>Routes</th><th>Searches</th><th>Best correct</th><th>Took</th><th></th></tr></thead><tbody>` +
+    jobsList.slice(jobsOffset, to).map(j => {
+      const s = j.summary || {versions: {}};
+      const set = j.settings || {};
+      const best = Object.entries(s.versions || {}).sort((a, b) => (b[1].correct ?? -1) - (a[1].correct ?? -1))[0];
+      const imported = set.imported === 'disha';
+      return `<tr class="row" data-id="${esc(j.id)}">
+        <td>${stateBadge(j)}</td>
+        <td class="mono">${when(j.id)}</td>
+        <td class="small" style="max-width:260px">${esc(j.source || 'file')}</td>
+        <td style="max-width:260px">${(j.versions || []).map(v => `<span class="chip">${v}</span>`).join('')}</td>
+        <td>${imported ? '<span class="chip chip-warn" title="Disha\'s own routes, nothing re-run here">Disha import</span>' : `<span class="mono">${esc((j.osrm || '').replace(/^https?:\/\//, ''))}</span>`}
+            ${j.pick && j.pick.onlyPicked && !imported ? '<span class="chip">kept route only</span>' : ''}</td>
+        <td class="mono">max(50 m, ${set.extra_share != null ? Math.round(set.extra_share * 100) : 3} %)</td>
+        <td class="mono">${j.total}</td><td class="mono">${j.searches ?? '—'}</td>
+        <td>${best ? `${sw(colour[best[0]])}<span class="mono">${best[0]}</span> ${pc(best[1].correct)}<div class="sub">plain ${pc(s.plain && s.plain.correct)}</div>` : '—'}</td>
+        <td class="mono">${imported ? '—' : (j.seconds ?? '?') + ' s'}</td>
+        <td><button class="del" title="delete this job" data-del="${esc(j.id)}">✕</button></td></tr>`;
+    }).join('') + '</tbody></table>';
+  if ($('jPrev')) $('jPrev').onclick = () => { jobsOffset = Math.max(0, jobsOffset - PAGE); renderJobs(); };
+  if ($('jNext')) $('jNext').onclick = () => { jobsOffset += PAGE; renderJobs(); };
+  el.querySelectorAll('tr.row').forEach(tr => tr.onclick = e => {
     if (e.target.dataset.del) return;
-    openJob(el.dataset.id);
+    location.hash = 'job/' + encodeURIComponent(tr.dataset.id);
   });
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async e => {
+  el.querySelectorAll('[data-del]').forEach(b => b.onclick = async e => {
     e.stopPropagation();
     if (!confirm(`Delete job ${when(b.dataset.del)}? Its saved file in local/batches goes too.`)) return;
     const r = await post('/api/job/delete', {id: b.dataset.del});
     if (!r.ok) return alert(r.error);
-    if (job && job.id === b.dataset.del) { job = null; clearMap(); $('panel').innerHTML = '<div class="empty">Job deleted.</div>'; }
+    if (job && job.id === b.dataset.del) job = null;
     loadJobs();
   });
-  const running = jobs.find(j => j.state === 'running');
-  $('start').disabled = !!running;
-  $('stop').hidden = !running;
-  $('bar').hidden = !running;
-  if (running) $('bar').firstElementChild.style.width = (100 * running.done / Math.max(1, running.total)) + '%';
-  return jobs;
 }
 
-// ---------- start / stop ----------
+// ---------- start / stop / import ----------
 $('start').onclick = async () => {
   const f = $('file').files[0];
   const versions = [...document.querySelectorAll('#versions input:checked')].map(x => x.value);
@@ -290,211 +360,345 @@ $('start').onclick = async () => {
     distanceWeight: $('distanceWeight').value, onlyPicked: $('onlyPicked').checked});
   if (!d.ok) { $('startmsg').textContent = 'Failed: ' + d.error; $('start').disabled = false; return; }
   $('startmsg').textContent = `${d.total} routes` + (d.skippedReading ? ` · ${d.skippedReading} skipped while reading` : '');
-  openJob(d.id);
+  location.hash = 'jobs';
 };
 $('stop').onclick = () => post('/batch/stop').then(tick);
 $('importDisha').onclick = async () => {
   const files = [...$('dishaFiles').files];
-  if (!files.length) return $('importmsg').textContent = 'Choose the Disha CSV (or saved .json) first.';
+  if (!files.length) return $('importmsg').textContent = 'Choose the Disha results JSON (or CSV) first.';
   $('importmsg').textContent = 'Importing…';
   const d = await post('/batch/import', {texts: await Promise.all(files.map(f => f.text())),
     name: files.map(f => f.name).join(', '), extraShare: $('extraShare').value});
   if (!d.ok) return $('importmsg').textContent = 'Failed: ' + d.error;
   $('importmsg').textContent = `${d.total} trips imported`;
-  openJob(d.id);
+  location.hash = 'job/' + encodeURIComponent(d.id);
 };
 
 async function tick() {
   clearTimeout(polling);
-  const jobs = await loadJobs();
+  const jobs = await (await fetch('/api/jobs')).json().then(d => d.jobs || []);
+  jobsList = jobs;
+  if (!$('pane-jobs').hidden) renderJobs();
   const running = jobs.find(j => j.state === 'running');
-  if (job && (job.state === 'running' || (running && running.id === job.id))) await openJob(job.id, true);
+  $('start').disabled = !!running;
+  $('stop').hidden = !running;
+  if (job && !$('pane-results').hidden && (job.state === 'running' || (running && running.id === job.id))) await openJob(job.id, true);
   if (running) polling = setTimeout(tick, 2000);
 }
 
 // ---------- one job ----------
 async function openJob(id, refresh = false) {
+  if (!refresh) { $('resHead').innerHTML = '<div class="empty">Loading…</div>'; $('resCompare').innerHTML = $('resQuotes').innerHTML = ''; }
   const d = await post('/api/job', {id});
-  if (!d.ok) { $('panel').innerHTML = `<div class="warn">${esc(d.error)}</div>`; return; }
+  if (!d.ok) { $('resHead').innerHTML = `<div class="error">${esc(d.error)}</div>`; return; }
   const changed = !job || job.id !== id;
   job = d;
-  if (changed) { openId = null; focus = null; clearMap(); }
-  renderPanel();
-  if (!refresh) { loadJobs(); if (d.state === 'running') tick(); }
+  if (changed) {
+    closeMap(); offset = 0;
+    F.focus = job.versions[0] || ''; F.reason = ''; F.check = ''; F.decision = ''; F.result = '';
+    F.sort = hasOverlap() ? 'worst' : 'abs';
+  }
+  renderResults();
+  if (!refresh && d.state === 'running') tick();
 }
 
-// correct = length within the allowance of Google's distance (batch.py score_row)
-const ok = (r, tol) => !!(r && r.ok);
-const off = r => r && r.quoteOff != null ? r.quoteOff + r.routeOff : null;
-// what the driver ends up with: the guided route ("used"), or the plain route because of an issue
-const used = r => r.decision === 'GUIDED';
+// ---- what a row says, per logic ----
+const rowsAll = () => (job.rows || []).filter(r => !r.skipped && (F.picked === 'all' || r.picked));
+const ok = x => !!(x && x.ok);
+const used = x => x.decision === 'GUIDED';
+const failed = x => !x || x.decision === 'ERROR';
+const ov = x => x && x.dishaOverlap != null ? x.dishaOverlap : null;
+const hasOverlap = () => (job.rows || []).some(r => Object.values(r.versions || {}).some(x => ov(x) != null));
+const hasLoops = v => (job.rows || []).some(r => r.versions && r.versions[v] && r.versions[v].loop != null);
+const looped = x => x && x.loop != null && x.loop > LOOP_MIN;
+const clean = x => ov(x) != null && ov(x) >= 0.9 && !x.longDetour && !looped(x);
+const diffM = (x, r) => x && x.distance != null && r.quote ? x.distance - r.quote : null;
+const diffPct = (x, r) => { const d = diffM(x, r); return d == null ? null : 100 * d / r.quote; };
 const issue = r => ({guided_too_long: 'too long', guide_points_refused: 'OSRM refused points',
   no_usable_guide_points: 'no usable points', follows_quote: 'not needed', match_failed: '/match failed (NoMatch)'}[r.reason] || r.reason);
 const usedText = r => used(r) ? (r.reason === 'follows_quote_by_match' ? 'match route used' : `guided used · ${r.guides} pts`) : `plain used · ${issue(r)}`;
-const routeUsed = r => used(r) ? 'guided' : r.reason === 'follows_quote' ? 'notneeded' : 'issue';
-const built = r => r.guided != null ? r.guided : r.distance;      // the route the version built (refused one too)
+const median = a => { const s = a.filter(x => x != null).sort((p, q) => p - q); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
+const pct1 = (k, d) => d ? Math.round(1000 * k / d) / 10 : null;
+const fmtP = v => v == null ? '—' : v.toFixed(1) + '%';
+const istTime = s => { if (!s) return '—'; const d = new Date(s); return isNaN(d) ? esc(s) :
+  d.toLocaleString('en-GB', {timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false}); };
 
-function summaryHtml(s) {
-  if (!s || !s.used) return '<div class="muted small">No routes finished yet.</div>';
-  const vs = job.versions.filter(v => s.versions[v]);
-  const best = Math.max(...vs.map(v => s.versions[v].correct ?? -1));
-  const bar = (label, c, pct, strong, size) => `<div class="pct">
-      <div class="pct-label">${c ? sw(c) : ''} ${label}</div>
-      <div class="pct-bar"><div style="width:${pct ?? 0}%;background:${c || '#9aa4b2'}"></div></div>
-      <div class="pct-val ${strong ? 'best' : ''}">${pc(pct)}</div></div>${size || ''}`;
-  // the largest /route request: Disha's proxy refuses URLs over 8 KB until its limit is raised
-  const size = b => b.maxUrlKb == null ? '' :
-    `<div class="small muted" style="margin:-2px 0 4px 0">largest request ${b.maxUrlKb} KB${b.over8kb ? ` · <b>${pc(b.over8kb)} of routes over 8 KB</b>` : ' · none over 8 KB'}</div>`;
-  const plainLabel = s.plainKnown != null && s.plainKnown < s.used
-    ? `<span class="muted" title="this Disha job did not run plain; it is known only where a logic fell back to it">plain (known on ${s.plainKnown} of ${s.used})</span>`
-    : '<span class="muted">no guide points (plain)</span>';
-  return bar(plainLabel, null, s.plain.correct) +
-    vs.map(v => bar(`<b>${v}</b>`, colour[v], s.versions[v].correct, s.versions[v].correct === best, size(s.versions[v]))).join('') +
-    `<div class="small muted" style="margin-top:6px">Correct = the route the driver ends up with is within the length allowance
-      of Google's distance (longer or shorter). Other roads of about the same length are fine.
-      ${s.used} routes${s.skipped ? `, ${s.skipped} skipped` : ''}.</div>`;
+const COL = {
+  correct: "This page's check: the route the driver ends up with (guided, or plain after a fallback) is within the length allowance of Google's distance, longer or shorter. Over every trip the logic answered.",
+  sim90: "Share of the shared trips where the route matched Google's roads by 90 % or more (Disha's overlap).",
+  sim95: 'Share where it matched by 95 % or more — a near-exact match.',
+  clean: 'All three checks at once: similarity ≥ 90 %, no unbroken missed stretch over the limit (100 m near pickup/drop, 250 m elsewhere), and no loop over 50 m that Google does not also make.',
+  loops: "Share of trips where the route travels more than 50 m BACKWARDS along Google's route (Disha's loop_backtrack_m). Reporting only in Disha: nothing is refused for looping.",
+  dev: "Share of trips where one unbroken stretch of Google's route was missed by more than the limit (100 m near the ends, 250 m elsewhere).",
+  leg: "How much of the first (or last) 300 m of Google's route the driver would be on, median.",
+  worst: "The longest unbroken stretch of Google's route missed, median over trips, in metres.",
+  calls: 'Average /match requests per trip.',
+  acted: 'Share of trips where the guided route was used instead of the plain route.',
+  followed: 'Of the trips where it acted, the share that matched Google by 90 %+.',
+  unf: 'The 90 % figure over every trip this logic answered, not just the shared set. Not comparable between logics.',
+  failed: 'Trips where the logic produced no route at all.',
+};
+const CHECKS = [['', 'All'], ['unclean', 'Failed any check'], ['low_overlap', 'Similarity under 90%'], ['loop', 'Invented a loop'],
+  ['deviation', 'Deviation over the limit'], ['clean', 'Passed all three']];
+const SORTS = [['worst', 'Worst follow first'], ['overlap', 'Best follow first'], ['loop', 'Longest loop'], ['worst_run', 'Longest missed stretch'],
+  ['uturns', 'Most U-turns'], ['guide_points', 'Most guide points'], ['quoted_meters', 'Longest quote'],
+  ['longer', 'Longer than Google, most first'], ['shorter', 'Shorter than Google, most first'], ['abs', 'Biggest length difference'],
+  ['disagree', 'Logics disagree first']];
+
+// the trips every logic answered with a score: the comparison's shared set, as Disha's
+function commonRows(rows) {
+  const withOv = hasOverlap();
+  return rows.filter(r => job.versions.every(v => { const x = r.versions[v]; return !failed(x) && (withOv ? ov(x) != null : x.distance != null); }));
 }
 
-// the chosen version's reasons (or every version's), with how many routes have each
-function reasonOptions() {
-  const vs = fVersion === 'any' ? job.versions : [fVersion];
-  const count = {};
-  (job.rows || []).filter(r => !r.skipped).forEach(r => {
-    const seen = new Set(vs.map(v => r.versions[v] && r.versions[v].reason).filter(Boolean));
-    seen.forEach(k => count[k] = (count[k] || 0) + 1);
-  });
-  if (fReason !== 'any' && !(fReason in count)) count[fReason] = 0;
-  return Object.entries(count).sort((a, b) => b[1] - a[1])
-    .map(([k, c]) => `<option value="${esc(k)}">${esc(k)} (${c})</option>`).join('');
-}
-
-function visibleRows() {
-  const vs = fVersion === 'any' ? job.versions : [fVersion];
-  let rows = (job.rows || []).filter(r => !r.skipped);
-  if (search) rows = rows.filter(r => String(r.id).toLowerCase().includes(search) || String(r.callId || '').toLowerCase().includes(search));
-  if (fPicked === 'picked') rows = rows.filter(r => r.picked);
-  // a route is listed if one of the chosen versions matches both filters
-  const match = (x, r) => x &&
-    (fCorrect === 'all' || (fCorrect === 'correct') === ok(x, r.allowedOff)) &&
-    (fUsed === 'all' || fUsed === routeUsed(x)) &&
-    (fReason === 'any' || x.reason === fReason);
-  rows = rows.filter(r => vs.some(v => match(r.versions[v], r)));
-  if (fMinPct !== '' && !isNaN(+fMinPct))
-    rows = rows.filter(r => vs.some(v => { const d = diffPct(r.versions[v], r); return d != null && Math.abs(d) >= +fMinPct; }));
-  if (fSort !== 'default') {
-    // the key: metres off Google for the chosen version; with 'any', the most extreme version in that direction
-    const key = r => {
-      const ds = vs.map(v => diffM(r.versions[v], r)).filter(d => d != null);
-      if (!ds.length) return -Infinity;
-      return fSort === 'longer' ? Math.max(...ds) : fSort === 'shorter' ? -Math.min(...ds) : Math.max(...ds.map(Math.abs));
-    };
-    return rows.sort((a, b) => key(b) - key(a));
-  }
-  // routes where the versions disagree first, then the longest
-  const right = r => job.versions.filter(v => ok(r.versions[v], r.allowedOff)).length;
-  const mixed = r => { const k = right(r); return k > 0 && k < job.versions.length ? 1 : 0; };
-  return rows.sort((a, b) => mixed(b) - mixed(a) || b.quote - a.quote);
-}
-
-function renderPanel() {
-  const j = job, vs = j.versions, set = j.settings || {};
+function renderResults() {
+  const j = job, set = j.settings || {};
   const share = set.extra_share != null ? Math.round(set.extra_share * 100) : 3;
-  const state = j.state === 'running' ? `<span class="badge run">running ${j.done}/${j.total}</span>` : j.state === 'stopped' ? '<span class="badge bad">stopped</span>' : '<span class="badge ok">done</span>';
-  const rows = visibleRows();
-  const cell = (x, r, f) => x == null ? '<td>—</td>' : `<td data-f="${f}" class="v ${ok(x, r.allowedOff) ? 'good' : 'badc'}"
-      title="${esc(`${f}: built ${n(built(x))} m · ${usedText(x)}` + (used(x) ? '' : ` → driver gets the plain route (${n(x.distance)} m)`) +
-        ` · driver's route ${x.lengthOff >= 0 ? '+' : ''}${n(x.lengthOff)} m vs Google (max ±${n(r.allowedOff)})` +
-        (x.why ? ` → WRONG: ${x.why}` : ' → correct') +
-        ` · on other roads: ${n(off(x))} m (info only)` + (x.problem ? ` · ${x.problem}` : ''))}">
-      <div class="m">${n(built(x))}</div><div class="tag ${used(x) ? 'used' : 'plainused'}">${used(x) ? 'guided' : 'plain · ' + esc(issue(x))}</div>${diffTag(x, r)}</td>`;
-  // driver's route minus Google: red beyond the allowance, grey within it
-  function diffTag(x, r) {
-    const d = diffM(x, r);
-    if (d == null) return '';
-    const big = Math.abs(d) > r.allowedOff, sign = d > 0 ? '+' : d < 0 ? '−' : '±';
-    return `<div class="small" style="color:${big ? 'var(--badink)' : 'var(--muted)'}" title="driver's route − Google, allowed ±${n(r.allowedOff)} m">${sign}${n(Math.abs(d))} m · ${sign}${Math.abs(diffPct(x, r)).toFixed(1)} %</div>`;
-  }
-  const table = rows.length ? `<table id="routes"><thead><tr><th>route</th><th class="rt">Google m</th><th class="rt">plain m</th>
-        ${vs.map(v => `<th class="rt">${sw(colour[v])} ${v}</th>`).join('')}</tr></thead><tbody>` +
-    rows.slice(0, 600).map(r => `<tr data-id="${esc(r.id)}" class="${r.id === openId ? 'sel' : ''}">
-      <td data-f="" title="${esc(r.callId ? `Disha call ${r.callId}\nsearch ${r.id}` : r.id)}"><div class="m">${esc(String(r.callId || r.search || r.id).slice(0, 8))}</div>${r.of > 1 ? `<div class="tag">route ${r.route} of ${r.of}${r.picked ? ' · <b>kept</b>' : ''}</div>` : ''}</td>
-      <td class="rt"><div class="m">${n(r.quote)}</div></td>
-      <td data-f="plain" class="rt ${ok(r.plain, r.allowedOff) ? 'good' : 'badc'}" title="plain OSRM route · ${esc(r.plain.why || 'correct')}"><div class="m">${n(r.plain.distance)}</div></td>
-      ${vs.map(v => cell(r.versions[v], r, v)).join('')}</tr>`).join('') +
-    '</tbody></table>' + (rows.length > 600 ? `<div class="small muted">First 600 of ${rows.length}.</div>` : '')
-    : '<div class="empty">No routes match these filters.</div>';
+  const multi = (j.rows || []).some(r => r.of > 1);
+  $('resHead').innerHTML = `<div class="head"><strong class="mono">Job ${when(j.id)}</strong>${stateBadge(j)}
+      <span class="small muted">${esc(j.source || '')}</span>
+      <span class="small muted">allowance <b>max(50 m, ${share} %)</b> · ${esc(j.osrm || '')}${set.spacing ? ` · spacing ${set.spacing} m` : ''}</span>
+      ${multi ? `<label class="small muted">Google route <select id="fPicked"><option value="all">every route</option><option value="picked">only the one the rider app keeps</option></select></label>` : ''}</div>
+    ${j.state === 'running' ? `<div class="prog"><span class="prog-track"><span class="prog-fill" style="width:${100 * j.done / Math.max(1, j.total)}%"></span></span><span class="mono small">${j.done}/${j.total}</span></div>` : ''}`;
+  if ($('fPicked')) { $('fPicked').value = F.picked; $('fPicked').onchange = e => { F.picked = e.target.value; offset = 0; renderResults(); }; }
+  renderCompare();
+  renderQuotesShell();
+}
 
-  $('panel').innerHTML = `
-    <div class="block">
-      <div class="title-row"><h2>Job ${when(j.id)}</h2>${state}</div>
-      <div class="small muted">${esc(j.source || '')}</div>
-      <div class="facts">
-        <span><b>${j.total}</b> routes</span><span><b>${j.searches}</b> searches</span>
-        <span>allowance <b>max(50 m, ${share} %)</b>${set.extra_share == null ? ' <span class="badge bad">old job</span>' : ''}</span>
-        <span>spacing <b>${set.spacing ?? '?'} m</b></span><span>${esc(j.osrm || '')}</span><span>${j.seconds ?? '?'} s</span>
-      </div>
+function renderCompare() {
+  const rows = rowsAll(), vs = job.versions, common = commonRows(rows), withOv = hasOverlap();
+  if (!rows.length) { $('resCompare').innerHTML = `<div class="empty">${job.state === 'running' ? 'Scoring… the comparison fills in as routes finish.' : 'No routes in this job.'}</div>`; return; }
+  const st = {};
+  vs.forEach(v => {
+    const all = rows.map(r => r.versions[v]);
+    const answered = all.filter(x => !failed(x));
+    const cm = common.map(r => r.versions[v]);
+    const loops = hasLoops(v);
+    const actedXs = answered.filter(used);
+    st[v] = {
+      correct: pct1(answered.filter(ok).length, answered.length),
+      sim90: withOv ? pct1(cm.filter(x => ov(x) >= 0.9).length, cm.length) : null,
+      sim95: withOv ? pct1(cm.filter(x => ov(x) >= 0.95).length, cm.length) : null,
+      clean: loops ? pct1(cm.filter(clean).length, cm.length) : null,
+      loops: loops ? pct1(cm.filter(looped).length, cm.length) : null,
+      dev: loops ? pct1(cm.filter(x => x.longDetour).length, cm.length) : null,
+      start: median(answered.map(x => x.startCover)), end: median(answered.map(x => x.endCover)),
+      worst: median(answered.map(x => x.worstRun)),
+      calls: answered.some(x => x.matchCalls != null) ? answered.reduce((t, x) => t + (x.matchCalls || 0), 0) / answered.length : null,
+      acted: pct1(actedXs.length, answered.length),
+      followed: withOv ? pct1(actedXs.filter(x => ov(x) >= 0.9).length, actedXs.length) : pct1(actedXs.filter(ok).length, actedXs.length),
+      unf: withOv ? pct1(answered.filter(x => ov(x) >= 0.9).length, answered.filter(x => ov(x) != null).length) : null,
+      n: answered.length, failed: all.filter(x => x && x.decision === 'ERROR').length,
+    };
+  });
+  const key = withOv ? 'sim90' : 'correct';
+  const best = vs.filter(v => st[v][key] != null).reduce((a, v) => a == null || st[v][key] > st[a][key] ? v : a, null);
+  const plainOk = pct1(rows.filter(r => r.plain && ok(r.plain)).length, rows.filter(r => r.plain && r.plain.distance != null).length);
+  const anyLoops = vs.some(hasLoops);
+  const th = (label, sub, t) => `<th title="${esc(t)}">${label}<br><span class="sub lc">${sub}</span></th>`;
+  let h = `<div class="stats"><span><strong>${rows.length}</strong> trips · <strong>${new Set(rows.map(r => r.search)).size}</strong> searches</span>
+      <span>compared on the <strong>${common.length}</strong> every logic answered</span>
+      ${!common.length ? '<span class="warnt">No trip was answered by every logic — no winner; read the unfiltered column.</span>' : ''}
+      ${withOv && !anyLoops ? '<span class="warnt">No loop / deviation data in this import (a CSV, or an older Disha job): import the results JSON for Clean, Loops and Deviation.</span>' : ''}
+      ${!withOv ? '<span class="muted">Similarity needs a Disha import; this job is scored on length only.</span>' : ''}</div>
+    <table class="table compare"><thead><tr><th>Logic</th>
+      ${th('Correct', 'length within allowance', COL.correct)}
+      ${withOv ? th('Similarity ≥90%', 'share of trips', COL.sim90) + th('Similarity ≥95%', 'share of trips', COL.sim95) : ''}
+      ${anyLoops ? th('Clean', 'all three checks', COL.clean) + th('Loops detected', 'share of trips', COL.loops) + th('Start/end deviation', 'over the limit', COL.dev)
+        + th('Pickup leg', 'covered, median', COL.leg) + th('Drop leg', 'covered, median', COL.leg) + th('Worst miss', 'median m', COL.worst) : ''}
+      ${vs.some(v => st[v].calls != null) ? th('/match calls', 'avg per trip', COL.calls) : ''}
+      ${th('Acted on', 'share of trips', COL.acted)}${th('Followed when it acted', 'of those', COL.followed)}
+      ${withOv ? th('Unfiltered ≥90%', 'share · n', COL.unf) : ''}${th('Failed', 'trips', COL.failed)}</tr></thead><tbody>
+      <tr><td>${sw('#9aa0a6')}<span class="mono">plain</span> <span class="chip">reference</span></td><td class="hl">${fmtP(plainOk)}</td>
+        <td colspan="20" class="sub">OSRM's own route, no guidance${job.settings && job.settings.imported ? ' (known only where a logic fell back to it)' : ''}</td></tr>` +
+    vs.map(v => { const s = st[v]; return `<tr class="${v === best ? 'best' : ''}"><td>${sw(colour[v])}<span class="mono">${v}</span></td>
+      <td class="hl">${fmtP(s.correct)}</td>
+      ${withOv ? `<td class="hl">${fmtP(s.sim90)}</td><td class="hl">${fmtP(s.sim95)}</td>` : ''}
+      ${anyLoops ? `<td class="hl">${fmtP(s.clean)}</td><td class="hl">${fmtP(s.loops)}</td><td class="hl">${fmtP(s.dev)}</td>
+        <td>${s.start == null ? '—' : fmtP(100 * s.start)}</td><td>${s.end == null ? '—' : fmtP(100 * s.end)}</td><td>${s.worst == null ? '—' : Math.round(s.worst) + ' m'}</td>` : ''}
+      ${vs.some(v => st[v].calls != null) ? `<td>${s.calls == null ? '—' : s.calls.toFixed(1)}</td>` : ''}
+      <td>${fmtP(s.acted)}</td><td>${fmtP(s.followed)}</td>
+      ${withOv ? `<td class="sub">${fmtP(s.unf)} · ${s.n}</td>` : ''}<td>${s.failed || '—'}</td></tr>`; }).join('') +
+    '</tbody></table>';
+
+  // how each logic ended
+  h += '<h4>How each logic ended</h4><div class="reasons">' + vs.map(v => {
+    const mix = {};
+    rows.forEach(r => { const x = r.versions[v]; if (x) mix[x.reason || x.decision] = (mix[x.reason || x.decision] || 0) + 1; });
+    return `<div class="reason-block"><strong class="mono">${sw(colour[v])}${v}</strong><ul>` +
+      Object.entries(mix).sort((a, b) => b[1] - a[1]).map(([k, c]) => `<li><span class="mono">${esc(k)}</span><span>${c}</span></li>`).join('') + '</ul></div>';
+  }).join('') + '</div>';
+
+  // by trip length
+  const BANDS = [['< 2 km', 0, 2e3], ['2–5 km', 2e3, 5e3], ['5–10 km', 5e3, 1e4], ['10–20 km', 1e4, 2e4], ['20 km +', 2e4, Infinity]];
+  const band = withOv ? common : rows;
+  h += `<h4>By trip length · ${withOv ? '≥90% · ≥95% similarity' : 'correct (length)'}</h4><table class="table compare"><thead><tr><th>Length</th><th>Trips</th>` +
+    vs.map(v => `<th class="mono lc">${v}</th>`).join('') + '</tr></thead><tbody>' +
+    BANDS.map(([label, lo, hi]) => {
+      const b = band.filter(r => r.quote >= lo && r.quote < hi);
+      if (!b.length) return '';
+      return `<tr><td>${label}</td><td>${b.length}</td>` + vs.map(v => {
+        const xs = b.map(r => r.versions[v]).filter(x => !failed(x));
+        return withOv ? `<td>${fmtP(pct1(xs.filter(x => ov(x) >= .9).length, xs.length))}<span class="sub"> · ${fmtP(pct1(xs.filter(x => ov(x) >= .95).length, xs.length))}</span></td>`
+          : `<td>${fmtP(pct1(xs.filter(ok).length, xs.length))}</td>`;
+      }).join('') + '</tr>';
+    }).join('') + '</tbody></table>';
+  $('resCompare').innerHTML = h;
+}
+
+// the quotes: Disha's controls, then this page's length filter
+function renderQuotesShell() {
+  const vs = job.versions, withOv = hasOverlap();
+  if (!vs.includes(F.focus)) F.focus = vs[0] || '';
+  const loops = hasLoops(F.focus);
+  const reasons = {};
+  rowsAll().forEach(r => { const x = r.versions[F.focus]; if (x && x.reason) reasons[x.reason] = (reasons[x.reason] || 0) + 1; });
+  if (F.reason && !(F.reason in reasons)) F.reason = '';
+  const sorts = SORTS.filter(([k]) => withOv || !['worst', 'overlap'].includes(k)).filter(([k]) => loops || !['loop', 'worst_run'].includes(k));
+  if (!sorts.some(([k]) => k === F.sort)) F.sort = sorts[0][0];
+  $('resQuotes').innerHTML = `<h4>Quotes</h4>
+    <div class="controls">
+      <label>Trip id <input type="search" id="fQ" placeholder="call, txn or search id…" value="${esc(F.q)}"></label>
+      <label>Focus logic <select id="fFocus">${vs.map(v => `<option value="${v}">${v}</option>`).join('')}</select></label>
+      <label>Order <select id="fSort">${sorts.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+      <label>Its reason <select id="fReason"><option value="">All</option>${Object.entries(reasons).sort((a, b) => b[1] - a[1])
+        .map(([k, c]) => `<option value="${esc(k)}">${esc(k)} (${c})</option>`).join('')}</select></label>
+      <label title="${loops ? 'restricted to the trips every logic answered, like Disha, so the count matches the percentage above' : 'needs a Disha results-JSON import (loops / deviation)'}">Failed check
+        <select id="fCheck" ${loops ? '' : 'disabled'}>${CHECKS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+      <label>Its decision <select id="fDecision"><option value="">All</option><option value="GUIDED">Guidance engaged</option><option value="PLAIN">Fell back to plain</option></select></label>
+      <label title="this page's length check on the route the driver ends up with">Length <select id="fResult"><option value="">All</option>
+        <option value="correct">within allowance</option><option value="wrong">off Google's length</option></select></label>
+      <label title="only trips whose length differs from Google's by at least this many percent, either way">Differs ≥ % <input type="number" id="fMinPct" min="0" step="0.5" placeholder="any" value="${esc(F.minPct)}"></label>
+      <span class="mono" id="qCount"></span>
+      <span class="pager"><button id="qPrev">‹ Prev</button><button id="qNext">Next ›</button></span>
     </div>
-    <div class="block">
-      <h3>Correct${j.pick && j.pick.onlyPicked ? ' · only the route the rider app keeps' : ' · every Google route'}</h3>
-      ${summaryHtml(j.summary)}
-      ${j.summaryPicked && j.summaryPicked.used && !(j.pick && j.pick.onlyPicked) ? `<h3 style="margin-top:12px">Correct · only the route the rider app keeps (distance weight ${j.pick ? j.pick.distanceWeight : '?'})</h3>${summaryHtml(j.summaryPicked)}` : ''}
-    </div>
-    <div class="block">
-      <h3>Routes <span class="count">${rows.length}</span></h3>
-      <div class="filters">
-        <label>Version<select id="fVersion"><option value="any">any</option>${vs.map(v => `<option value="${v}">${v}</option>`).join('')}</select></label>
-        <label>Result<select id="fCorrect"><option value="all">all</option><option value="correct">correct</option><option value="wrong">wrong</option></select></label>
-        <label>Route used<select id="fUsed"><option value="all">all</option><option value="guided">guided route used</option><option value="issue">plain used: an issue</option><option value="notneeded">plain used: not needed</option></select></label>
-        <label>Reason<select id="fReason"><option value="any">any</option>${reasonOptions()}</select></label>
-        <label>Google route<select id="fPicked"><option value="all">all</option><option value="picked">kept by the rider app</option></select></label>
-        <label>Search<input type="search" id="fSearch" placeholder="id or Disha call id" value="${esc(search)}"></label>
-        <label title="the driver's route length minus Google's, for the version chosen above (with 'any': the most extreme version)">Sort by length vs Google<select id="fSort">
-          <option value="default">default</option><option value="longer">longer than Google, most first</option>
-          <option value="shorter">shorter than Google, most first</option><option value="abs">biggest difference either way</option></select></label>
-        <label title="only routes whose length differs from Google's by at least this many percent (longer or shorter)">Differs from Google by ≥ %<input type="number" id="fMinPct" min="0" step="0.5" placeholder="any" value="${esc(fMinPct)}"></label>
-      </div>
-      <div class="quick"><span class="small muted">quick:</span>
-        <button id="qFailed" title="every route where this version was not used and the driver got plain, correct or not">all failures${fVersion === 'any' ? '' : ' of ' + esc(fVersion)}</button>
-        <button id="qWrong" title="routes the driver ends up with that are off Google's length">wrong routes</button>
-        <button id="qAll" title="clear the filters">everything</button></div>
-      <div class="small muted maptoggles">
-        <label><input type="checkbox" id="restrictOn"> private / restricted roads</label></div>
-      ${vs.length > 2 ? `<div class="scrollhint">${vs.length} versions · scroll sideways for all →</div>` : ''}
-      <div class="tablewrap" id="tablewrap">${table}</div>
-    </div>`;
-  $('fVersion').value = fVersion; $('fCorrect').value = fCorrect; $('fUsed').value = fUsed; $('fPicked').value = fPicked;
-  $('fVersion').onchange = e => { fVersion = e.target.value; renderPanel(); };
-  $('fCorrect').onchange = e => { fCorrect = e.target.value; renderPanel(); };
-  $('fUsed').onchange = e => { fUsed = e.target.value; renderPanel(); };
-  $('fPicked').onchange = e => { fPicked = e.target.value; renderPanel(); };
-  $('fReason').value = fReason;
-  $('fSort').value = fSort;
-  $('fSort').onchange = e => { fSort = e.target.value; renderPanel(); };
-  $('fMinPct').onchange = e => { fMinPct = e.target.value.trim(); renderPanel(); };
-  $('fReason').onchange = e => { fReason = e.target.value; renderPanel(); };
-  $('qFailed').onclick = () => { fCorrect = 'all'; fUsed = 'issue'; fReason = 'any'; renderPanel(); };
-  $('qWrong').onclick = () => { fCorrect = 'wrong'; fUsed = 'all'; fReason = 'any'; renderPanel(); };
-  $('qAll').onclick = () => { fCorrect = 'all'; fUsed = 'all'; fReason = 'any'; fSort = 'default'; fMinPct = ''; renderPanel(); };
-  $('restrictOn').checked = localStorage.restrictOn !== '0';
-  $('restrictOn').onchange = e => { localStorage.restrictOn = e.target.checked ? '1' : '0'; if (openId) openRoute(openId, focus); };
-  $('fSearch').oninput = e => { search = e.target.value.trim().toLowerCase(); const p = e.target.selectionStart; renderPanel(); $('fSearch').focus(); $('fSearch').setSelectionRange(p, p); };
-  const tw = $('tablewrap');
-  if (tw) {
-    tw.scrollLeft = tableScroll;
-    tw.onscroll = () => { tableScroll = tw.scrollLeft; };
-    const head = tw.querySelector('thead');
-    if (head) head.onwheel = e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { tw.scrollLeft += e.deltaY; e.preventDefault(); } };
-  }
-  document.querySelectorAll('#routes td[data-f]').forEach(td => td.onclick = () =>
-    openRoute(td.parentElement.dataset.id, td.dataset.f || (fVersion !== 'any' ? fVersion : null)));
-  markFocus();
+    <div id="qTable"></div>`;
+  const bind = (id, k, also) => { const el = $(id); el.value = F[k]; el.onchange = e => { F[k] = e.target.value.trim(); offset = 0; if (also) also(e.target.value); renderQuotesShell(); }; };
+  bind('fFocus', 'focus'); bind('fSort', 'sort'); bind('fMinPct', 'minPct');
+  bind('fReason', 'reason', v => { if (v) F.check = ''; });
+  bind('fCheck', 'check', v => { if (v) { F.decision = ''; F.reason = ''; F.q = ''; } });
+  bind('fDecision', 'decision', v => { if (v) F.check = ''; });
+  bind('fResult', 'result');
+  let t;
+  $('fQ').oninput = e => { clearTimeout(t); t = setTimeout(() => { F.q = e.target.value.trim().toLowerCase(); offset = 0; renderQuotes(); }, 250); };
+  $('qPrev').onclick = () => { offset = Math.max(0, offset - PAGE); renderQuotes(); };
+  $('qNext').onclick = () => { offset += PAGE; renderQuotes(); };
+  renderQuotes();
+}
+
+function filteredRows() {
+  const v = F.focus, vs = job.versions;
+  let rows = rowsAll();
+  if (F.check) rows = commonRows(rows);
+  if (F.q) rows = rows.filter(r => [r.id, r.search, r.callId].some(s => String(s || '').toLowerCase().includes(F.q)));
+  const X = r => r.versions[v];
+  if (F.reason) rows = rows.filter(r => X(r) && X(r).reason === F.reason);
+  if (F.decision) rows = rows.filter(r => X(r) && (F.decision === 'GUIDED') === used(X(r)) && !failed(X(r)));
+  if (F.result) rows = rows.filter(r => X(r) && (F.result === 'correct') === ok(X(r)));
+  if (F.check) rows = rows.filter(r => { const x = X(r); return x && ({
+    unclean: !clean(x), low_overlap: ov(x) != null && ov(x) < .9, loop: looped(x), deviation: !!x.longDetour, clean: clean(x)}[F.check]); });
+  if (F.minPct !== '' && !isNaN(+F.minPct)) rows = rows.filter(r => { const d = diffPct(X(r), r); return d != null && Math.abs(d) >= +F.minPct; });
+  // nulls last, whatever the direction
+  const by = (f, asc) => (a, b) => { const p = f(a), q = f(b);
+    if (p == null && q == null) return 0; if (p == null) return 1; if (q == null) return -1; return asc ? p - q : q - p; };
+  const right = r => vs.filter(k => ok(r.versions[k])).length;
+  const sorter = {
+    worst: by(r => ov(X(r)), true), overlap: by(r => ov(X(r)), false), loop: by(r => X(r) && X(r).loop, false),
+    worst_run: by(r => X(r) && X(r).worstRun, false), uturns: by(r => X(r) && X(r).dishaUturns, false),
+    guide_points: by(r => X(r) && X(r).guides, false), quoted_meters: by(r => r.quote, false),
+    longer: by(r => diffM(X(r), r), false), shorter: by(r => diffM(X(r), r), true),
+    abs: by(r => { const d = diffM(X(r), r); return d == null ? null : Math.abs(d); }, false),
+    disagree: (a, b) => { const m = r => { const k = right(r); return k > 0 && k < vs.length ? 1 : 0; }; return m(b) - m(a) || b.quote - a.quote; },
+  }[F.sort];
+  return sorter ? rows.sort(sorter) : rows;
+}
+
+function cellHtml(x, r, v) {
+  if (!x) return '<td>—</td>';
+  if (failed(x)) return `<td class="lg bad" data-f="${v}" title="${esc(x.problem || '')}">err</td>`;
+  const o = ov(x), d = diffM(x, r), big = d != null && Math.abs(d) > r.allowedOff;
+  const sign = d > 0 ? '+' : d < 0 ? '−' : '±';
+  const tip = [`${usedText(x)} · ${Math.round(x.distance ?? 0)} m`, x.reason && `reason ${x.reason}`,
+    d != null && `length vs Google ${sign}${n(Math.abs(d))} m (${sign}${Math.abs(diffPct(x, r)).toFixed(1)} %), allowed ±${n(r.allowedOff)}`,
+    x.match && x.match.confidence != null && `match confidence ${x.match.confidence.toFixed(3)}`,
+    x.loop != null && `travels ${Math.round(x.loop)} m backwards along Google's route`,
+    x.worstRun != null && `longest missed stretch ${Math.round(x.worstRun)} m, ${Math.round(x.worstRunAt || 0)} m in`,
+    x.problem].filter(Boolean).join('\n');
+  return `<td class="lg ${o != null && o < .9 ? 'bad' : ''}" data-f="${v}" title="${esc(tip)}">` +
+    (o != null ? o.toFixed(3) : `${n(x.distance)} m`) + `<span class="sub"> · ${used(x) ? 'GUIDED' : 'PLAIN'}</span>` +
+    (x.match && x.match.confidence != null ? `<span class="sub"> c${x.match.confidence.toFixed(2)}</span>` : '') +
+    (x.loop > 0 ? `<span class="${x.loop > LOOP_MIN ? 'flag' : 'sub'}"> ↻${Math.round(x.loop)}m</span>` : '') +
+    (x.longDetour ? `<span class="flag">⤬${Math.round(x.worstRun || 0)}m</span>` : '') +
+    (d != null ? `<div class="small ${big ? 'lenbad' : 'lenok'}">${sign}${n(Math.abs(d))} m · ${sign}${Math.abs(diffPct(x, r)).toFixed(1)} %</div>` : '') + '</td>';
+}
+
+function renderQuotes() {
+  const rows = filteredRows(), vs = job.versions;
+  listIds = rows.map(r => r.id);
+  if (offset >= rows.length) offset = Math.max(0, Math.floor((rows.length - 1) / PAGE) * PAGE);
+  const to = Math.min(offset + PAGE, rows.length);
+  $('qCount').textContent = `${rows.length ? offset + 1 : 0}–${to} of ${rows.length}`;
+  $('qPrev').disabled = offset === 0; $('qNext').disabled = to >= rows.length;
+  const hasWhen = rows.some(r => r.createdAt);
+  $('qTable').innerHTML = rows.length ? `<table class="table quotes"><thead><tr>${hasWhen ? '<th>When (IST)</th>' : ''}<th>Trip</th><th>Quote</th><th>Points</th>
+      <th title="OSRM's own route, no guidance">Plain</th>
+      ${vs.map(v => `<th class="lc mono">${sw(colour[v])}${v}<br><span class="sub">${hasOverlap() ? 'overlap' : 'length'} · decision</span></th>`).join('')}<th></th></tr></thead><tbody>` +
+    rows.slice(offset, to).map(r => `<tr class="row ${r.id === openId ? 'sel' : ''}" data-id="${esc(r.id)}">
+      ${hasWhen ? `<td class="mono">${istTime(r.createdAt)}</td>` : ''}
+      <td class="mono id" title="${esc(r.callId ? `Disha call ${r.callId}\nsearch ${r.id}` : r.id)}">${esc(String(r.callId || r.search || r.id).slice(0, 8))}
+        ${r.of > 1 ? `<div class="sub">route ${r.route} of ${r.of}${r.picked ? ' · kept' : ''}</div>` : ''}</td>
+      <td class="mono">${(r.quote / 1000).toFixed(2)} km</td>
+      <td class="mono">${r.points}<span class="sub"> · ${r.points > 1 ? Math.round(r.quote / (r.points - 1)) : '—'} m</span></td>
+      <td class="mono ${r.plain && r.plain.distance != null && !ok(r.plain) ? 'bad' : ''}">${r.plain && r.plain.distance != null ? n(r.plain.distance) + ' m' : '—'}</td>
+      ${vs.map(v => cellHtml(r.versions[v], r, v)).join('')}
+      <td><button class="btn btn-sm">Map</button></td></tr>`).join('') + '</tbody></table>'
+    : '<div class="empty">No quotes match these filters.</div>';
+  $('qTable').querySelectorAll('tr.row').forEach(tr => tr.onclick = e => {
+    const td = e.target.closest('td[data-f]');
+    showRoute(tr.dataset.id, td ? td.dataset.f : null);
+  });
 }
 
 function markFocus() {
-  document.querySelectorAll('#routes tr').forEach(tr => {
-    tr.classList.toggle('sel', tr.dataset.id === openId);
-    tr.querySelectorAll('td[data-f]').forEach(td => td.classList.toggle('focus', tr.dataset.id === openId && !!focus && td.dataset.f === focus));
-  });
+  document.querySelectorAll('.quotes tr.row').forEach(tr => tr.classList.toggle('sel', tr.dataset.id === openId));
+}
+
+// ---------- the map window ----------
+function closeMap() {
+  if ($('mapModal').hidden) return;
+  $('mapModal').hidden = true;
+  clearMap();
+  openId = null; markFocus();
+}
+$('mapClose').onclick = closeMap;
+$('mapModal').onclick = e => { if (e.target === $('mapModal')) closeMap(); };
+$('restrictOn').checked = localStorage.restrictOn !== '0';
+$('restrictOn').onchange = e => { localStorage.restrictOn = e.target.checked ? '1' : '0'; if (openId) openRoute(openId, focus); };
+
+function step(k) {
+  const i = listIds.indexOf(openId) + k;
+  if (i < 0 || i >= listIds.length) return;
+  // keep the table's page in step with the quote on the map
+  const page = Math.floor(i / PAGE) * PAGE;
+  if (page !== offset) { offset = page; renderQuotes(); }
+  showRoute(listIds[i], focus);
+}
+$('mapPrev').onclick = () => step(-1);
+$('mapNext').onclick = () => step(1);
+
+function showRoute(id, f) {
+  const r = (job.rows || []).find(x => x.id === id);
+  const wasHidden = $('mapModal').hidden;
+  $('mapModal').hidden = false;
+  if (wasHidden) map.invalidateSize();
+  const copy = (label, v) => v ? `<button class="copy" data-copy="${esc(v)}" title="copy">${label} ${esc(v)}</button>` : '';
+  $('mapIds').innerHTML = r ? `<b class="mono">${esc(String(r.callId || r.search || r.id).slice(0, 8))}</b>
+      <span>${copy('call', r.callId)} ${copy(r.callId ? 'search' : 'id', r.id)}</span>` : esc(id);
+  $('mapIds').querySelectorAll('[data-copy]').forEach(b => b.onclick = () => navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy));
+  const i = listIds.indexOf(id);
+  $('mapPos').textContent = i >= 0 ? `${i + 1} of ${listIds.length}` : '';
+  $('mapPrev').disabled = i <= 0; $('mapNext').disabled = i < 0 || i >= listIds.length - 1;
+  openRoute(id, f || null);
 }
 
 // ---------- one route on the map ----------
@@ -517,7 +721,7 @@ async function openRoute(id, f) {
   const wantRestricted = localStorage.restrictOn !== '0' && q.length > 1;
   r.pending = {restricted: wantRestricted};
   draw(r);
-  const tr = document.querySelector(`#routes tr[data-id="${CSS.escape(id)}"]`);
+  const tr = document.querySelector(`.quotes tr.row[data-id="${CSS.escape(id)}"]`);
   if (tr) tr.scrollIntoView({block: 'nearest'});
   const redraw = () => {
     if (openId !== id) return;
@@ -676,15 +880,16 @@ function draw(r, keep) {
   $('info').hidden = false;
 }
 
-// ↑ / ↓: the previous / next route in the list, same focus
+// ↑ / ↓: the previous / next quote in the list, same focus; Esc closes the map
 document.addEventListener('keydown', e => {
-  if (!openId || !['ArrowDown', 'ArrowUp'].includes(e.key) || ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
-  const ids = [...document.querySelectorAll('#routes tr[data-id]')].map(tr => tr.dataset.id);
-  const i = ids.indexOf(openId) + (e.key === 'ArrowDown' ? 1 : -1);
-  if (i >= 0 && i < ids.length) { e.preventDefault(); openRoute(ids[i], focus); }
+  if ($('mapModal').hidden || ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+  if (e.key === 'Escape') { closeMap(); return; }
+  if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+  e.preventDefault();
+  step(e.key === 'ArrowDown' ? 1 : -1);
 });
 
-loadJobs().then(jobs => { if (jobs.length) { $('newjob').open = false; openJob(jobs[0].id); } });
+route();
 </script>
 </body>
 </html>

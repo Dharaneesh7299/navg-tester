@@ -535,6 +535,7 @@ def import_disha(texts, name, jobs_dir, extra_share=proto.DEFAULT_EXTRA_SHARE):
         quote = round(r.get("quoted_meters") or (proto.cumulative(quoted)[-1] if len(quoted) > 1 else 0))
         row = {"id": search if of <= 1 else f"{search}#{k}", "search": search, "route": k, "of": of, "picked": True,
                "callId": r.get("call_id"), "points": len(quoted), "quote": quote, "ms": 0, "versions": {},
+               "createdAt": r.get("created_at"),
                "geo": {"quoted": [[round(a, 5), round(b, 5)] for a, b in quoted], "plain": [], "versions": {}}}
         # a job may not run "plain" itself; any logic that fell back carries the plain route as its answer
         p = strat.get("plain") or next((x for x in strat.values() if x.get("status") == "ok" and x.get("decision") == "PLAIN"
@@ -562,7 +563,12 @@ def import_disha(texts, name, jobs_dir, extra_share=proto.DEFAULT_EXTRA_SHARE):
                 "quoteOff": _r(x.get("quote_off_m")), "routeOff": _r(x.get("route_off_m")),
                 "guides": x.get("guide_points") or 0, "calls": x.get("osrm_calls") or 0, "osrmMs": 0,
                 "guided": None, "allowed": row["allowedOff"], "stretches": 0, "dropped": 0, "droppedWhy": [],
-                "problem": note, "maxRouteUrl": 0, "dishaOverlap": x.get("overlap"), "dishaUturns": x.get("uturns")}
+                "problem": note, "maxRouteUrl": 0, "dishaOverlap": x.get("overlap"), "dishaUturns": x.get("uturns"),
+                # Disha's deviation checks (results JSON of newer jobs; the CSV does not carry them)
+                "loop": x.get("loop_backtrack_m"), "longDetour": _bool(x.get("long_detour")),
+                "worstRun": x.get("worst_run_m"), "worstRunAt": x.get("worst_run_at_m"),
+                "startCover": x.get("start_leg_cover"), "endCover": x.get("end_leg_cover"),
+                "matchCalls": x.get("match_calls"), "altRoute": x.get("alt_route_index")}
             row["versions"][v]["outcome"] = outcome(row["versions"][v])
             # newer Disha jobs (results JSON only, not the CSV): the match it rejected, and where the match struggled
             cand = poly(x.get("candidate_polyline")) if x.get("candidate_polyline") and x.get("decision") != "GUIDED" else []
@@ -596,9 +602,10 @@ def import_disha(texts, name, jobs_dir, extra_share=proto.DEFAULT_EXTRA_SHARE):
     return full
 
 
-_DISHA_NUM = {"distance_m", "duration_s", "overlap", "quote_off_m", "route_off_m", "quoted_meters", "quoted_seconds"}
+_DISHA_NUM = {"distance_m", "duration_s", "overlap", "quote_off_m", "route_off_m", "quoted_meters", "quoted_seconds",
+              "loop_backtrack_m", "worst_run_m", "worst_run_at_m", "start_leg_cover", "end_leg_cover"}
 _DISHA_INT = {"uturns", "guide_points", "hinted_guide_points", "remaining_divergences", "osrm_calls", "route_index",
-              "routes_offered", "quote_points"}
+              "routes_offered", "quote_points", "match_calls", "alt_route_index"}
 
 
 def _disha_cell(col, v):
@@ -628,6 +635,13 @@ def _disha_csv_rows(text):
         row["strategies"] = strat
         out.append(row)
     return out
+
+
+def _bool(v):
+    """long_detour: a JSON bool, or "True"/"False" text from a CSV."""
+    if v is None or isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("true", "1", "yes")
 
 
 def _r(x):
