@@ -418,8 +418,8 @@ const used = x => x.decision === 'GUIDED';
 const failed = x => !x || x.decision === 'ERROR';
 const ov = x => x && x.dishaOverlap != null ? x.dishaOverlap : null;
 const hasOverlap = () => (job.rows || []).some(r => Object.values(r.versions || {}).some(x => ov(x) != null));
-const hasLoops = v => (job.rows || []).some(r => r.versions && r.versions[v] && r.versions[v].loop != null);
-const looped = x => x && x.loop != null && x.loop > LOOP_MIN;
+const hasLoops = v => (job.rows || []).some(r => r.versions && r.versions[v] && r.versions[v].dishaLoop != null);
+const looped = x => x && x.dishaLoop != null && x.dishaLoop > LOOP_MIN;
 const clean = x => ov(x) != null && ov(x) >= 0.9 && !x.longDetour && !looped(x);
 const diffM = (x, r) => x && x.distance != null && r.quote ? x.distance - r.quote : null;
 const diffPct = (x, r) => { const d = diffM(x, r); return d == null ? null : 100 * d / r.quote; };
@@ -447,8 +447,16 @@ const COL = {
   unf: 'The 90 % figure over every trip this logic answered, not just the shared set. Not comparable between logics.',
   failed: 'Trips where the logic produced no route at all.',
 };
+// Disha's Failed-check list. The last six use fields Disha added on 9 Dec (not yet in its git), mapped here from
+// the field names: order-aware = detour_spikes, new logic = loop_suspect, not acceptable = loop_unacceptable,
+// wrong way = reversed_m. Each is offered only when the open job carries its field.
 const CHECKS = [['', 'All'], ['unclean', 'Failed any check'], ['low_overlap', 'Similarity under 90%'], ['loop', 'Invented a loop'],
-  ['deviation', 'Deviation over the limit'], ['clean', 'Passed all three']];
+  ['deviation', 'Deviation over the limit'], ['clean', 'Passed all three'],
+  ['order_loop', 'Loop (order-aware measure)', 'detourSpikes'], ['old_only', 'Old says loop, new says clean', 'detourSpikes'],
+  ['new_only', 'New says loop, old says clean', 'detourSpikes'], ['loop_new', 'Loop (new logic)', 'loopSuspect'],
+  ['loop_bad', 'Loop, not acceptable', 'loopUnacceptable'], ['wrong_way', 'Drove the wrong way (shape check)', 'reversedM']];
+const has = (v, f) => (job.rows || []).some(r => r.versions && r.versions[v] && r.versions[v][f] != null);
+const orderLoop = x => (x.detourSpikes || 0) > 0;
 const SORTS = [['worst', 'Worst follow first'], ['overlap', 'Best follow first'], ['loop', 'Longest loop'], ['worst_run', 'Longest missed stretch'],
   ['uturns', 'Most U-turns'], ['guide_points', 'Most guide points'], ['quoted_meters', 'Longest quote'],
   ['longer', 'Longer than Google, most first'], ['shorter', 'Shorter than Google, most first'], ['abs', 'Biggest length difference'],
@@ -575,7 +583,7 @@ function renderQuotesShell() {
       <label>Its reason <select id="fReason"><option value="">All</option>${Object.entries(reasons).sort((a, b) => b[1] - a[1])
         .map(([k, c]) => `<option value="${esc(k)}">${esc(k)} (${c})</option>`).join('')}</select></label>
       <label title="${loops ? 'restricted to the trips every logic answered, like Disha, so the count matches the percentage above' : 'needs a Disha results-JSON import (loops / deviation)'}">Failed check
-        <select id="fCheck" ${loops ? '' : 'disabled'}>${CHECKS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+        <select id="fCheck" ${loops ? '' : 'disabled'}>${CHECKS.filter(([, , f]) => !f || has(F.focus, f)).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
       <label>Its decision <select id="fDecision"><option value="">All</option><option value="GUIDED">Guidance engaged</option><option value="PLAIN">Fell back to plain</option></select></label>
       <label title="this page's length check on the route the driver ends up with">Length <select id="fResult"><option value="">All</option>
         <option value="correct">within allowance</option><option value="wrong">off Google's length</option></select></label>
@@ -610,14 +618,16 @@ function filteredRows() {
   if (F.decision) rows = rows.filter(r => X(r) && (F.decision === 'GUIDED') === used(X(r)) && !failed(X(r)));
   if (F.result) rows = rows.filter(r => X(r) && (F.result === 'correct') === ok(X(r)));
   if (F.check) rows = rows.filter(r => { const x = X(r); return x && ({
-    unclean: !clean(x), low_overlap: ov(x) != null && ov(x) < .9, loop: looped(x), deviation: !!x.longDetour, clean: clean(x)}[F.check]); });
+    unclean: !clean(x), low_overlap: ov(x) != null && ov(x) < .9, loop: looped(x), deviation: !!x.longDetour, clean: clean(x),
+    order_loop: orderLoop(x), old_only: looped(x) && x.detourSpikes != null && !orderLoop(x), new_only: orderLoop(x) && !looped(x),
+    loop_new: !!x.loopSuspect, loop_bad: !!x.loopUnacceptable, wrong_way: (x.reversedM || 0) > 0}[F.check]); });
   if (F.minPct !== '' && !isNaN(+F.minPct)) rows = rows.filter(r => { const d = diffPct(X(r), r); return d != null && Math.abs(d) >= +F.minPct; });
   // nulls last, whatever the direction
   const by = (f, asc) => (a, b) => { const p = f(a), q = f(b);
     if (p == null && q == null) return 0; if (p == null) return 1; if (q == null) return -1; return asc ? p - q : q - p; };
   const right = r => vs.filter(k => ok(r.versions[k])).length;
   const sorter = {
-    worst: by(r => ov(X(r)), true), overlap: by(r => ov(X(r)), false), loop: by(r => X(r) && X(r).loop, false),
+    worst: by(r => ov(X(r)), true), overlap: by(r => ov(X(r)), false), loop: by(r => X(r) && X(r).dishaLoop, false),
     worst_run: by(r => X(r) && X(r).worstRun, false), uturns: by(r => X(r) && X(r).dishaUturns, false),
     guide_points: by(r => X(r) && X(r).guides, false), quoted_meters: by(r => r.quote, false),
     longer: by(r => diffM(X(r), r), false), shorter: by(r => diffM(X(r), r), true),
@@ -635,14 +645,20 @@ function cellHtml(x, r, v) {
   const tip = [`${usedText(x)} · ${Math.round(x.distance ?? 0)} m`, x.reason && `reason ${x.reason}`,
     d != null && `length vs Google ${sign}${n(Math.abs(d))} m (${sign}${Math.abs(diffPct(x, r)).toFixed(1)} %), allowed ±${n(r.allowedOff)}`,
     x.match && x.match.confidence != null && `match confidence ${x.match.confidence.toFixed(3)}`,
-    x.loop != null && `travels ${Math.round(x.loop)} m backwards along Google's route`,
+    x.dishaLoop != null && `travels ${Math.round(x.dishaLoop)} m backwards along Google's route`,
     x.worstRun != null && `longest missed stretch ${Math.round(x.worstRun)} m, ${Math.round(x.worstRunAt || 0)} m in`,
+    orderLoop(x) && `order-aware loop: ${x.detourSpikes} spike(s), worst ${Math.round(x.detourWorst || 0)} m at ${Math.round(x.detourAt || 0)} m`,
+    x.loopSuspect && 'new logic: loop' + (x.loopUnacceptable ? ', NOT acceptable' : ''),
+    x.reversedM > 0 && `drove the wrong way for ${Math.round(x.reversedM)} m (shape check)`,
+    x.misSnapped > 0 && `${x.misSnapped} mis-snapped point(s)`,
     x.problem].filter(Boolean).join('\n');
   return `<td class="lg ${o != null && o < .9 ? 'bad' : ''}" data-f="${v}" title="${esc(tip)}">` +
     (o != null ? o.toFixed(3) : `${n(x.distance)} m`) + `<span class="sub"> · ${used(x) ? 'GUIDED' : 'PLAIN'}</span>` +
     (x.match && x.match.confidence != null ? `<span class="sub"> c${x.match.confidence.toFixed(2)}</span>` : '') +
-    (x.loop > 0 ? `<span class="${x.loop > LOOP_MIN ? 'flag' : 'sub'}"> ↻${Math.round(x.loop)}m</span>` : '') +
+    (x.dishaLoop > 0 ? `<span class="${x.dishaLoop > LOOP_MIN ? 'flag' : 'sub'}"> ↻${Math.round(x.dishaLoop)}m</span>` : '') +
     (x.longDetour ? `<span class="flag">⤬${Math.round(x.worstRun || 0)}m</span>` : '') +
+    (x.loopUnacceptable ? '<span class="flag" title="loop, not acceptable (new logic)">✖loop</span>' : x.loopSuspect ? '<span class="sub" title="loop (new logic)"> loop?</span>' : '') +
+    (x.reversedM > 0 ? `<span class="flag" title="drove the wrong way (shape check)">⇆${Math.round(x.reversedM)}m</span>` : '') +
     (d != null ? `<div class="small ${big ? 'lenbad' : 'lenok'}">${sign}${n(Math.abs(d))} m · ${sign}${Math.abs(diffPct(x, r)).toFixed(1)} %</div>` : '') + '</td>';
 }
 
@@ -841,6 +857,39 @@ function minimisable(el, key, name) {
   set();
 }
 
+// ---------- direction arrows ----------
+// ➤ along a line every ~60 screen px, pointing the way it is driven, so a road driven out and back shows arrows
+// both ways. Rebuilt after every zoom / pan, and only for the part in view, so a long route stays light.
+const RAD = Math.PI / 180;
+function arrows(line, c) {
+  const grp = L.layerGroup(), GAP = 60;
+  const build = () => {
+    grp.clearLayers();
+    if (!line || line.length < 2) return;
+    const view = map.getPixelBounds().pad(0.2), P = line.map(ll => map.latLngToLayerPoint(ll));
+    const o = map.getPixelOrigin();
+    const inView = p => view.contains(L.point(p.x + o.x, p.y + o.y));
+    let acc = GAP / 2;
+    for (let i = 1; i < P.length; i++) {
+      const a = P[i - 1], b = P[i], d = a.distanceTo(b);
+      if (!d) continue;
+      let t0 = 0;
+      while (acc + (d - t0) >= GAP) {
+        t0 += GAP - acc; acc = 0;
+        const t = t0 / d, at = L.point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+        if (!inView(at)) continue;
+        const deg = Math.atan2(b.y - a.y, b.x - a.x) / RAD;
+        grp.addLayer(L.marker(map.layerPointToLatLng(at), {interactive: false, icon: L.divIcon({className: '', iconSize: [16, 16], iconAnchor: [8, 8],
+          html: `<div style="transform:rotate(${deg}deg);color:${c};font:bold 15px/16px system-ui;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff">➤</div>`})}));
+      }
+      acc += d - t0;
+    }
+  };
+  grp.on('add', () => { build(); map.on('zoomend moveend', build); });
+  grp.on('remove', () => map.off('zoomend moveend', build));
+  return grp;
+}
+
 // `keep` (label → ticked) redraws the same trip with more layers: the view and the ticks stay as they were
 function draw(r, keep) {
   clearMap();
@@ -859,6 +908,9 @@ function draw(r, keep) {
       L.layerGroup(g.quoted.map((p, i) => L.circleMarker(p, {radius: 3.5, color: '#e8710a', weight: 1.5, fillColor: '#fff', fillOpacity: 1})
         .bindTooltip(`Google point G${i}`))), true);
   add('plain', `${sw('var(--plain)')} plain OSRM ${n(r.plain && r.plain.distance)} m`, L.polyline(g.plain || [], {color: '#2ca02c', weight: 5, opacity: .7, dashArray: '1 8', lineCap: 'round'}), show('plain') && (focus === 'plain' || focus == null));
+  // Google itself can turn round (a legal U-turn): shown so a version doing the same is not blamed for it
+  add('google', `<span style="color:#e8710a">➤</span> Google's direction arrows`, arrows(g.quoted, '#e8710a'), false);
+  if ((g.plain || []).length > 1) add('plain', `<span style="color:#2ca02c">➤</span> plain direction arrows`, arrows(g.plain, '#2ca02c'), focus === 'plain');
   job.versions.forEach(v => {
     const gv = g.versions[v], rv = r.versions[v];
     if (!gv || !rv) return;
@@ -877,6 +929,11 @@ function draw(r, keep) {
         L.polyline(gv.refused, {color: c, weight: 4, opacity: .95, dashArray: '10 7'}).bindTooltip(`${v}: rejected guided route, ${n(rv.guided)} m · ${esc(why)} → driver gets the plain route`), show(v));
     } else {
       add(v, `${sw(c)} <b>${v}</b> plain used · ${esc(issue(rv))} <span class="muted">(no guided route)</span>`, L.layerGroup(), false);
+    }
+    // the same road twice, and which way the route runs
+    const vline = used(rv) ? gv.line : (gv.refused && gv.refused.length ? gv.refused : null);
+    if (vline && vline.length > 1) {
+      add(v, `<span style="color:${c}">➤</span> ${v} direction arrows`, arrows(vline, c), show(v) && (focus === v || job.versions.length === 1 || focus == null));
     }
     // where this version's route (the refused one if rejected) leaves Google: red, so the problem is easy to see
     const away = rv.awayParts || [];

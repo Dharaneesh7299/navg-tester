@@ -591,10 +591,15 @@ def import_disha(texts, name, jobs_dir, extra_share=proto.DEFAULT_EXTRA_SHARE):
                 "guided": None, "allowed": row["allowedOff"], "stretches": 0, "dropped": 0, "droppedWhy": [],
                 "problem": note, "maxRouteUrl": 0, "dishaOverlap": x.get("overlap"), "dishaUturns": x.get("uturns"),
                 # Disha's deviation checks (results JSON of newer jobs; the CSV does not carry them)
-                "loop": x.get("loop_backtrack_m"), "longDetour": _bool(x.get("long_detour")),
+                "dishaLoop": x.get("loop_backtrack_m"), "longDetour": _bool(x.get("long_detour")),
                 "worstRun": x.get("worst_run_m"), "worstRunAt": x.get("worst_run_at_m"),
                 "startCover": x.get("start_leg_cover"), "endCover": x.get("end_leg_cover"),
-                "matchCalls": x.get("match_calls"), "altRoute": x.get("alt_route_index")}
+                "matchCalls": x.get("match_calls"), "altRoute": x.get("alt_route_index"),
+                # Disha's newer loop checks (results JSON of jobs run after 9 Dec)
+                "loopSuspect": _bool(x.get("loop_suspect")), "loopUnacceptable": _bool(x.get("loop_unacceptable")),
+                "reversedM": x.get("reversed_m"), "detourSpikes": x.get("detour_spikes"),
+                "detourWorst": x.get("detour_worst_m"), "detourAt": x.get("detour_at_m"),
+                "misSnapped": x.get("mis_snapped"), "extraUturns": x.get("extra_uturns")}
             row["versions"][v]["outcome"] = outcome(row["versions"][v])
             # newer Disha jobs (results JSON only, not the CSV): the match it rejected, and where the match struggled
             cand = poly(x.get("candidate_polyline")) if x.get("candidate_polyline") and x.get("decision") != "GUIDED" else []
@@ -629,9 +634,11 @@ def import_disha(texts, name, jobs_dir, extra_share=proto.DEFAULT_EXTRA_SHARE):
 
 
 _DISHA_NUM = {"distance_m", "duration_s", "overlap", "quote_off_m", "route_off_m", "quoted_meters", "quoted_seconds",
-              "loop_backtrack_m", "worst_run_m", "worst_run_at_m", "start_leg_cover", "end_leg_cover"}
+              "loop_backtrack_m", "worst_run_m", "worst_run_at_m", "start_leg_cover", "end_leg_cover",
+              "reversed_m", "detour_worst_m", "detour_extra_m", "detour_at_m", "frechet_m"}
 _DISHA_INT = {"uturns", "guide_points", "hinted_guide_points", "remaining_divergences", "osrm_calls", "route_index",
-              "routes_offered", "quote_points", "match_calls", "alt_route_index"}
+              "routes_offered", "quote_points", "match_calls", "alt_route_index",
+              "detour_spikes", "mis_snapped", "extra_uturns"}
 
 
 def _disha_cell(col, v):
